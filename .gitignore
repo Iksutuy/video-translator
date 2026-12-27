@@ -35,3 +35,10 @@ web/.vite/
 
 # Logs
 *.log
+
+# Desktop/release build outputs
+packaging/build/
+packaging/dist/
+desktop/release/
+desktop/build-resources/
+desktop/dist/

@@ -32,3 +32,8 @@ web/.vite
 .coverage
 htmlcov
 *.egg-info
+
+# Desktop release assets are built outside the server image
+packaging
+desktop
+THIRD_PARTY_NOTICES.md

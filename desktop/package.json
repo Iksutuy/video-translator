@@ -1,0 +1,35 @@
+{
+  "name": "video-translator-desktop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Cross-platform Electron desktop shell for Video Translator",
+  "author": "Video Translator contributors",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "pnpm run build && electron .",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "dist": "pnpm run build && electron-builder --publish never",
+    "dist:linux": "pnpm run build && electron-builder --linux --publish never",
+    "dist:win": "pnpm run build && electron-builder --win --publish never",
+    "dist:mac": "pnpm run build && electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "electron-winstaller"
+    ]
+  },
+  "productName": "Video Translator",
+  "desktopName": "video-translator.desktop"
+}

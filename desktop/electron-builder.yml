@@ -1,0 +1,66 @@
+appId: com.videotranslator.desktop
+productName: Video Translator
+copyright: Copyright © 2026 Video Translator contributors
+asar: true
+npmRebuild: false
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - loading.html
+extraResources:
+  - from: build-resources/backend
+    to: backend
+  - from: build-resources/web/dist
+    to: web/dist
+  - from: build-resources/ffmpeg
+    to: ffmpeg
+  - from: build-resources/LICENSE
+    to: LICENSE
+  - from: build-resources/THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+win:
+  executableName: video-translator
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  artifactName: VideoTranslator-${version}-win-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Video Translator
+mac:
+  icon: build/icon.png
+  category: public.app-category.video
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch: [arm64]
+    - target: zip
+      arch: [arm64]
+  artifactName: VideoTranslator-${version}-mac-${arch}.${ext}
+linux:
+  category: AudioVideo
+  executableName: video-translator
+  icon: build/icon.png
+  syncDesktopName: true
+  synopsis: Cross-platform video translation and subtitling desktop app
+  description: >-
+    Download, subtitle, translate, optionally dub and upload videos with a
+    local-first desktop UI. Cloud-first providers with optional local GPU ASR.
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: tar.gz
+      arch: [x64]
+  artifactName: VideoTranslator-${version}-linux-${arch}.${ext}
+publish: null

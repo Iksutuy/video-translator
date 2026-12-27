@@ -1,4 +1,4 @@
-.PHONY: sync test lint fmt typecheck serve worker web-install web-test web-build check
+.PHONY: sync test lint fmt typecheck serve worker web-install web-test web-build desktop-install desktop-test desktop-dist check
 
 sync:
 	uv sync
@@ -32,3 +32,14 @@ web-test:
 
 web-build:
 	pnpm --dir web build
+
+desktop-install:
+	pnpm --dir desktop install
+
+desktop-test:
+	pnpm --dir desktop lint
+	pnpm --dir desktop test --run
+	pnpm --dir desktop build
+
+desktop-dist:
+	python3 scripts/build_desktop.py
