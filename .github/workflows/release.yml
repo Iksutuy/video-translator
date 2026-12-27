@@ -1,23 +1,122 @@
 name: Release
 
+# Trigger policy:
+# - push tag v*: validate -> build (Linux / Windows / macOS arm64) -> publish GitHub Release
+# - workflow_dispatch: validate -> build only; never publishes, even when dispatched on a tag ref
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
 
+# Least privilege by default; only the publish job requests contents: write.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  validate:
+    name: validate release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Desktop validation only type-checks and runs Vitest; avoid downloading Electron.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          python-version: "3.12"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            desktop/pnpm-lock.yaml
+
+      - name: Install ffmpeg and CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
+
+      - name: Sync Python dependencies (dev + build groups)
+        run: uv sync --frozen --group build --python 3.12
+
+      - name: Check version and release notes (tag push)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          # Never interpolate a tag/ref name directly into a shell command:
+          # Git tag names may contain command substitution characters.
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: uv run --no-sync python scripts/check_release_version.py --tag "$RELEASE_TAG"
+
+      - name: Check manifest versions (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        run: uv run --no-sync python scripts/check_release_version.py
+
+      - name: Backend tests (full suite with ffmpeg on PATH)
+        run: uv run --no-sync pytest -q
+        env:
+          VIDTRANS_FFMPEG: /usr/bin/ffmpeg
+          VIDTRANS_FFPROBE: /usr/bin/ffprobe
+
+      - name: Backend lint
+        run: uv run --no-sync ruff check
+
+      - name: Backend type check
+        run: uv run --no-sync mypy src
+
+      - name: Frontend install
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend lint
+        working-directory: web
+        run: pnpm lint
+
+      - name: Frontend tests
+        working-directory: web
+        run: pnpm test --run
+
+      - name: Frontend build
+        working-directory: web
+        run: pnpm build
+
+      - name: Desktop install
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Desktop lint
+        working-directory: desktop
+        run: pnpm lint
+
+      - name: Desktop tests
+        working-directory: desktop
+        run: pnpm test --run
+
+      - name: Desktop build
+        working-directory: desktop
+        run: pnpm build
+
   build-desktop:
     name: desktop (${{ matrix.platform }})
+    needs: validate
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -26,7 +125,10 @@ jobs:
             platform: linux
           - os: windows-latest
             platform: win
-          - os: macos-latest
+          # Must be an arm64 runner: PyInstaller cannot cross-compile the frozen
+          # backend and electron-builder targets arm64. macos-15 is the arm64
+          # standard runner label; the Intel runner is macos-15-intel.
+          - os: macos-15
             platform: mac
     steps:
       - uses: actions/checkout@v4
@@ -54,18 +156,58 @@ jobs:
       - name: Sync Python dependencies (build group)
         run: uv sync --frozen --group build --python 3.12
 
+      # The bundled backend `check` requires a CJK font; make sure the Linux
+      # runner has one before verify_desktop_bundle.py executes the sidecar.
+      - name: Install Linux runtime libraries and CJK fonts
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth fonts-noto-cjk \
+            libgtk-3-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
+            libnss3 libxss1 libgbm1 libasound2t64 \
+            || sudo apt-get install -y --no-install-recommends \
+              xvfb xauth fonts-noto-cjk \
+              libgtk-3-0 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 \
+              libnss3 libxss1 libgbm1 libasound2
+
+      # `vidtrans check` requires a CJK-capable font; Windows Server images may
+      # not ship one, so install a user-scoped Noto Sans CJK for the bundle gate.
+      - name: Install CJK font for Windows bundle check
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $fontDir = Join-Path $env:LOCALAPPDATA "Microsoft\Windows\Fonts"
+          New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
+          $fontPath = Join-Path $fontDir "NotoSansCJKsc-Regular.otf"
+          $fontSha256 = "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+          $fontUrl = "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"
+          Invoke-WebRequest -Uri $fontUrl -OutFile $fontPath
+          $actualFontSha = (Get-FileHash -Algorithm SHA256 -Path $fontPath).Hash.ToLowerInvariant()
+          if ($actualFontSha -ne $fontSha256) {
+            Remove-Item -Force $fontPath
+            throw "Noto CJK font checksum mismatch: $actualFontSha"
+          }
+          New-Item -Path "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts" -Force | Out-Null
+          New-ItemProperty -Path "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts" -Name "Noto Sans CJK SC (OpenType)" -Value $fontPath -PropertyType String -Force | Out-Null
+          Write-Host "Installed CJK font: $fontPath"
+
       - name: Build unified desktop release
         run: uv run --group build python scripts/build_desktop.py --platform ${{ matrix.platform }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
+      - name: Verify desktop bundle
+        run: uv run --no-sync python scripts/verify_desktop_bundle.py --platform ${{ matrix.platform }}
+
+      - name: Generate release checksums
+        run: uv run --no-sync python scripts/generate_release_checksums.py --platform ${{ matrix.platform }}
+
       - name: Headless Electron smoke (Linux)
         if: matrix.platform == 'linux'
         shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libnss3 libxss1 libgbm1 libasound2t64 \
-            || sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libnss3 libxss1 libgbm1 libasound2
           CONFIG="$RUNNER_TEMP/vidtrans-desktop-config"
           CACHE="$RUNNER_TEMP/vidtrans-desktop-cache"
           mkdir -p "$CONFIG" "$CACHE"
@@ -85,41 +227,94 @@ jobs:
           grep -q "GET /api/v1/options" "$LOG"
           echo "desktop headless smoke OK"
 
-      - name: List release artifacts
+      - name: Show release artifacts and checksums
         shell: bash
         run: |
-          echo "Artifacts:"
-          find desktop/release -maxdepth 1 -type f -printf '%f %s bytes\n' 2>/dev/null || ls -lh desktop/release
+          ls -lh desktop/release
+          cat "desktop/release/SHA256SUMS-${{ matrix.platform }}.txt"
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: VideoTranslator-${{ matrix.platform }}
           if-no-files-found: error
+          # Installers/archives are already compressed; storing them avoids slow recompression.
+          compression-level: 0
           path: |
             desktop/release/*.exe
+            desktop/release/*.msi
             desktop/release/*.zip
             desktop/release/*.dmg
+            desktop/release/*.pkg
             desktop/release/*.AppImage
+            desktop/release/*.deb
+            desktop/release/*.rpm
             desktop/release/*.tar.gz
+            desktop/release/*.tar.xz
+            desktop/release/*.7z
             desktop/release/*.blockmap
             desktop/release/latest*.yml
+            desktop/release/latest*.yaml
+            desktop/release/SHA256SUMS-*.txt
 
   publish:
     name: publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # workflow_dispatch is build-only, even when dispatched on a tag ref.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build-desktop
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Recommended: configure the `release` environment with required reviewers
+    # so a tag push cannot publish without human approval.
+    environment: release
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - name: Publish release
+
+      - name: Verify release notes exist
+        shell: bash
+        run: |
+          NOTES="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ ! -s "$NOTES" ]; then
+            echo "::error::Missing or empty release notes: $NOTES"
+            exit 1
+          fi
+
+      - name: Verify release checksums
+        shell: bash
+        run: |
+          shopt -s nullglob
+          checksum_files=(dist/SHA256SUMS-*.txt)
+          if [ "${#checksum_files[@]}" -eq 0 ]; then
+            echo "::error::No SHA256SUMS-*.txt files found in downloaded artifacts"
+            exit 1
+          fi
+          for platform in linux win mac; do
+            if [ ! -f "dist/SHA256SUMS-${platform}.txt" ]; then
+              echo "::error::Missing checksum file for platform: ${platform}"
+              exit 1
+            fi
+          done
+          for checksum_file in "${checksum_files[@]}"; do
+            echo "Verifying $(basename "$checksum_file")"
+            (cd dist && sha256sum --strict -c "$(basename "$checksum_file")")
+          done
+
+      - name: List release assets
+        shell: bash
+        run: ls -lh dist
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: Video Translator ${{ github.ref_name }}
           body_path: docs/releases/${{ github.ref_name }}.md
           files: dist/**
           fail_on_unmatched_files: true
+          token: ${{ secrets.GITHUB_TOKEN }}
