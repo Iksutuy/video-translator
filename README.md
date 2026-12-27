@@ -1,6 +1,6 @@
 # Video Translator
 
-> **状态（2026-12-27）：0.2.0 统一桌面发布版已实现（Electron + 冻结后端 + 内置 ffmpeg/ffprobe，Windows / macOS / Linux 同一发布流程），并合并到 `main`。真实云 Key / Cookie / GPU 验收与 Phase 0 尚未在本环境执行；Windows / macOS 发布构建需由 CI 或目标机器执行。**
+> **状态（2026-12-27）：0.2.0 统一桌面发布版已实现（Electron + 冻结后端 + 内置 ffmpeg/ffprobe，Windows / macOS / Linux 同一发布流程），并合并到 `main`。发布工作流已加入版本/测试门禁、解包产物校验、SHA-256 校验和与发布后验证/回滚手册。Linux AppImage（371 MiB）/ tar.gz（413 MiB）与 Xvfb 冒烟已在本环境验证；Windows / macOS 发布构建、GitHub Actions 云端运行、代码签名/公证、真实云 Key / Cookie / GPU 验收与 Phase 0 尚未在本环境执行，需由 CI 或目标机器补验。**
 
 把 YouTube / 哔哩哔哩链接变成带字幕的视频：
 
@@ -10,7 +10,7 @@
 
 - **一条龙流水线**：解析 → 下载 → 字幕（平台字幕 / 云 ASR / 本地 GPU 或 CPU ASR）→ 翻译 → 可选配音 → 硬字幕或软字幕 → 上传；SQLite 持久队列支持心跳、重试时跳过已完成阶段、取消与进度。
 - **跨平台**：Windows 10/11、macOS 13+、Linux；支持 **Electron 桌面应用**（自带 GUI）、源码运行与 Docker Compose。硬件编码仅使用 `libx264`（默认）、`h264_nvenc`、`h264_videotoolbox`；QSV / AMF / VAAPI 后续。
-- **统一桌面发布**：一个版本号覆盖三平台；桌面包内置冻结 Python 后端、Pop Material SPA、ffmpeg/ffprobe（含 libass/libx264）与本地 ASR 依赖；Windows NSIS/便携 zip、macOS arm64 dmg/zip、Linux AppImage/tar.gz；`.github/workflows/release.yml` 统一构建与发布。
+- **统一桌面发布**：一个版本号覆盖三平台；桌面包内置冻结 Python 后端、Pop Material SPA、ffmpeg/ffprobe（含 libass/libx264）与本地 ASR 依赖；Windows NSIS/便携 zip、macOS arm64 dmg/zip、Linux AppImage（x86_64）/tar.gz（x64）；`.github/workflows/release.yml` 先跑版本/测试门禁，再构建三平台、校验解包产物并生成 `SHA256SUMS-<platform>.txt`，仅标签推送发布 GitHub Release（手动触发只构建，不发布）。
 - **云优先**：平台人工字幕 → 平台自动字幕 → 云 ASR → 本地 GPU → 本地 CPU；翻译与 TTS 使用 OpenAI 兼容 API。本地 GPU 是可选加速，不是启动前提。
 - **翻译**：OpenAI 兼容 Chat Completions，术语表、上下文、JSON 校验、逐条缓存；译文按显示限制自动拆条 / 重排。
 - **TTS 配音（默认关闭）**：OpenAI 兼容 `/audio/speech`；支持 `replace` 替换原声 / `mix` 混合原声；按 cue 边界分块，`atempo` 限速、重叠警告与元数据。开启但未配置时在 prepare 阶段失败。
@@ -31,7 +31,7 @@
 | 媒体处理 | ffmpeg / ffprobe / libass；可选 NVENC / VideoToolbox |
 | 上传 | 本地目录、boto3（S3）、webdav4（WebDAV） |
 | 前端 | React + TypeScript + Vite + Tailwind CSS + React Router；自建 Pop Material 组件 |
-| 桌面端 | Electron 45 + 内置本地后端 sidecar（PyInstaller）；`electron-builder` 打包 NSIS / dmg / AppImage |
+| 桌面端 | Electron 45 + 内置本地后端 sidecar（PyInstaller）；`electron-builder` 打包 NSIS / zip / dmg / AppImage / tar.gz |
 | 部署 | 原生 `uv`；桌面统一发布版；可选 Docker Compose（api + 单个 worker） |
 
 ## 文档
@@ -41,6 +41,7 @@
 - [实施计划](docs/plans/2026-12-27-video-translator-implementation.md) 与 [Phase 0 实测记录](docs/spikes.md)
 - [桌面版与统一发布指南](docs/desktop.md)：Electron 架构、Windows 使用、三平台打包、FFmpeg 打包与签名
 - [发布说明 0.2.0](docs/releases/v0.2.0.md) 与 [第三方许可说明](THIRD_PARTY_NOTICES.md)
+- [发布流程与回滚手册](docs/release-process.md)：版本/标签策略、测试门禁、手动演练、签名、校验和、发布后验证与回滚
 - [部署指南](docs/deployment.md) 与 [用户指南](docs/user-guide.md)
 - 本地实现索引（不进入 Git）：`docs/local/api-index.md`、`docs/local/changes.md`
 
@@ -48,13 +49,13 @@
 
 ### 方式 A：桌面发布版（推荐给 Windows / macOS 用户）
 
-从 GitHub Release 下载对应平台产物（见 [桌面版指南](docs/desktop.md)）：
+从 GitHub Release 下载对应平台产物（见 [桌面版指南](docs/desktop.md)；当前仓库未配置 GitHub remote，产物需先由 CI 或本地构建，见下）：
 
-- **Windows**：`VideoTranslator-0.2.0-win-x64.exe`（安装包）或 `VideoTranslator-0.2.0-win-x64.zip`（便携版）。解压/安装后运行 `video-translator.exe`，无需安装 Python、Node 或 ffmpeg；在界面「设置」中填 provider / Cookie 即可开始。未签名版本首次运行会被 SmartScreen 提示，选择“更多信息 → 仍要运行”。
-- **macOS arm64**：`VideoTranslator-0.2.0-mac-arm64.dmg`（未签名/未公证，首次需在“隐私与安全性”允许；Intel Mac 请用源码或 Docker）。
-- **Linux x64**：`VideoTranslator-0.2.0-linux-x86_64.AppImage` 或 `.tar.gz`，赋予可执行权限后运行。
+- **Windows**：`VideoTranslator-0.2.0-win-x64.exe`（安装包）或 `VideoTranslator-0.2.0-win-x64.zip`（便携版）。安装包安装后从快捷方式启动，便携 zip 解压后运行其中的 `video-translator.exe`；无需安装 Python、Node 或 ffmpeg；在界面「设置」中填 provider / Cookie 即可开始。未签名版本首次运行可能被 SmartScreen 提示，选择“更多信息 → 仍要运行”。
+- **macOS arm64**：`VideoTranslator-0.2.0-mac-arm64.dmg`（或 `.zip`；未使用 Developer ID 签名、未公证，macOS 应用为 ad-hoc 签名，首次需在“隐私与安全性”允许；Intel Mac 请用源码或 Docker）。
+- **Linux x64**：`VideoTranslator-0.2.0-linux-x86_64.AppImage`（`chmod +x` 后运行）或 `VideoTranslator-0.2.0-linux-x64.tar.gz`（解压后运行 `VideoTranslator-0.2.0-linux-x64/video-translator`）。
 
-桌面版数据目录位于系统用户数据目录（Windows `%APPDATA%\Video Translator\data`），日志在 `<userData>/logs/backend.log`；内置 ffmpeg/ffprobe，无需另装。当前仓库未配置 GitHub remote，Release 产物需先由你推送标签触发 `.github/workflows/release.yml` 或在本地构建。
+桌面版数据目录位于系统用户数据目录（Windows `%APPDATA%\Video Translator\data`、macOS `~/Library/Application Support/Video Translator/data`、Linux `~/.config/Video Translator/data`），日志在 `<userData>/logs/backend.log`（Windows 为 `%APPDATA%\Video Translator\logs\backend.log`）；内置 ffmpeg/ffprobe，无需另装。当前仓库未配置 GitHub remote，Release 产物需先添加 remote 并推送 `v*` 标签触发 `.github/workflows/release.yml`（首次可先手动触发 `workflow_dispatch`，只构建不发布），或在本地构建；三平台产物随附 `SHA256SUMS-<platform>.txt`。
 
 ### 方式 B：源码运行（浏览器访问 / 开发）
 
@@ -143,7 +144,7 @@ uv run vidtrans check
 - fake provider 冒烟：`tests/e2e/test_smoke.py`（真实 HTTP + worker；不依赖 ffmpeg / 网络 / 外部服务）。
 - ffmpeg 集成测试标记为 `integration`，需要 PATH 中存在 ffmpeg / ffprobe；无 ffmpeg 环境自动 skip。
 - 本环境无真实 API Key、YouTube / Bilibili Cookie、NVIDIA / Apple 硬件，Phase 0 项目见 [docs/spikes.md](docs/spikes.md) 与部署指南，均标记为未验证。
-- 本环境已完成的验证（2026-12-27）：后端 `448 passed`（含静态 ffmpeg 7.0.2 的硬/软字幕与配音轨集成、真实 HTTP fake-provider e2e）、`ruff` / `mypy src`（80 files）通过；前端 `pnpm lint`、`pnpm test --run`（178 tests）、`pnpm build` 通过；desktop `pnpm lint`、`test --run`（8 tests）、`pnpm build` 通过；`vidtrans check` 退出码 0；原生 `vidtrans serve` 与桌面冻结 sidecar 的 `/api/v1/health`、`/api/v1/options`、SPA `/`、`/history` 均经 curl 验证；Electron Linux 解包构建与 AppImage（371 MiB）/ tar.gz（413 MiB）产物构建成功（含 backend、web/dist、ffmpeg/ffprobe、图标与许可文件）；打包 AppImage 在 Xvfb 下启动成功（Electron 窗口进程 + 内置后端健康检查 + SPA 资源与 `/api/v1/options` 加载，无桌面截图）；FFmpeg ffmpeg-static 下载路径在 Linux 实测通过；`scripts/generate_ui_tokens.py --check` 通过。
+- 本环境已完成的验证（2026-12-27）：后端 `480 passed`（含静态 ffmpeg 7.0.2 的硬/软字幕与配音轨集成、真实 HTTP fake-provider e2e 与 32 项发布脚本测试；需 `ffmpeg`/`ffprobe` 在 `PATH`，未安装时 3 个媒体集成用例会跳过）、`ruff` / `mypy src`（80 files）通过；前端 `pnpm lint`、`pnpm test --run`（178 tests）、`pnpm build` 通过；desktop `pnpm lint`、`test --run`（32 tests）、`pnpm build` 通过；`vidtrans check` 退出码 0；原生 `vidtrans serve` 与桌面冻结 sidecar 的 `/api/v1/health`、`/api/v1/options`、SPA `/`、`/history` 均经 curl 验证；Electron Linux 解包构建与 AppImage（371 MiB）/ tar.gz（413 MiB）产物构建成功（含 backend、web/dist、ffmpeg/ffprobe、图标与许可文件）；打包 AppImage 在 Xvfb 下启动成功（Electron 窗口进程 + 内置后端健康检查 + SPA 资源与 `/api/v1/options` 加载，无桌面截图）；FFmpeg ffmpeg-static 下载路径在 Linux 实测通过；`scripts/generate_ui_tokens.py --check` 通过。
 - 未验证：Windows / macOS 实际构建与运行（需由 release 工作流或目标机器执行；本环境无对应工具链）、Docker 镜像构建与 `docker compose up`（无 Docker daemon）、GitHub Actions 云端运行、真实桌面视觉验收（Xvfb 烟雾测试不等同于人工视觉检查；无 390/1024/1440 截图）、真实云 Key / Cookie / GPU / NVENC / VideoToolbox / S3 / WebDAV。上述项目需在具备条件的环境补验收。
 
 ## 更新说明 / Release Notes
@@ -153,25 +154,28 @@ uv run vidtrans check
 **新增 / Added**
 
 - Electron 桌面应用：启动本地后端并打开 Pop Material 界面；单实例、导航限制、退出清理、父进程监视防孤儿进程；保留浏览器访问。
-- 统一跨平台发布：Windows NSIS/便携 zip、macOS arm64 dmg/zip、Linux AppImage/tar.gz；同一版本号、同一发布工作流。
+- 统一跨平台发布：Windows NSIS/便携 zip、macOS arm64 dmg/zip、Linux AppImage（x86_64）/tar.gz（x64）；同一版本号、同一发布工作流。
 - 内置 ffmpeg/ffprobe（三平台统一 ffmpeg-static b6.1.1 + ffprobe-static 3.1.0，含 libass/libx264）与冻结 Python 后端 sidecar（PyInstaller，含 yt-dlp、faster-whisper、云 provider、上传 provider）。
-- `.github/workflows/release.yml`（tag `v*` 或手动触发）、`scripts/build_desktop.py`、`scripts/fetch_ffmpeg.py`、桌面单元测试与 CI desktop job。
-- 文档：[桌面版与统一发布指南](docs/desktop.md)、[发布说明](docs/releases/v0.2.0.md)、[第三方许可](THIRD_PARTY_NOTICES.md)。
+- **统一发布工作流**：`.github/workflows/release.yml` 先执行 `validate` 门禁（校验四处清单版本一致，标签推送还校验 tag 与 `docs/releases/<tag>.md` 存在；后端全量测试、`ruff`/`mypy`、前端与桌面 lint/test/build），再构建 Linux / Windows / macOS 15 arm64 三平台、校验解包资源并生成 `SHA256SUMS-<platform>.txt`；仅 `v*` 标签推送创建 GitHub Release，`workflow_dispatch` 只构建不发布。
+- 桌面构建与发布脚本：`scripts/build_desktop.py`、`scripts/fetch_ffmpeg.py`、`scripts/check_release_version.py`、`scripts/verify_desktop_bundle.py`、`scripts/generate_release_checksums.py`；桌面单元测试与 CI desktop job。
+- 文档：[桌面版与统一发布指南](docs/desktop.md)、[发布流程与回滚手册](docs/release-process.md)、[发布说明](docs/releases/v0.2.0.md)、[第三方许可](THIRD_PARTY_NOTICES.md)。
 
 **变更 / Changed**
 
 - 版本号 `0.1.0` → `0.2.0`；桌面数据目录使用系统用户数据目录（Windows `%APPDATA%\Video Translator\data`），不污染仓库。
 - 包体积因内置 ffmpeg 与本地 ASR 依赖而增大；faster-whisper 模型不随包分发，首次按需下载。
-- 未包含代码签名/公证：Windows SmartScreen 与 macOS Gatekeeper 会提示；正式分发前需按桌面指南配置。
+- 未配置正式代码签名/公证：Windows 未签名，macOS 为 ad-hoc 签名且未公证，Windows SmartScreen 与 macOS Gatekeeper 可能提示；正式分发前需按桌面指南配置。
 
 **修复 / Fixed**
 
-- 修复桌面启动链路的打包/资源路径问题；具体后端缺陷修复见 0.1.0 与提交记录。
+- 桌面启动使用动态空闲本地端口 + `/api/v1/health` 健康检查；启动失败显示日志路径，退出时终止后端及其子进程并监视父进程，降低孤儿进程风险。
+- （0.1.0 已包含的后端修复：secret.key 合法 Fernet 密钥、代理认证、错误脱敏、产物校验等，详见 0.1.0 与提交记录。）
 
 **注意事项 / Notes**
 
-- Windows/macOS 实际发布构建需由 GitHub Actions 或目标机器执行；本环境仅验证 Linux 解包构建与冻结 sidecar。Electron 图形窗口启动需具备 GTK/ATK 等桌面运行库。
-- 未签名、未公证；macOS 仅 arm64；Intel Mac 请用源码或 Docker。
+- Windows/macOS 实际发布构建需由 GitHub Actions 或目标机器执行；本环境已验证 Linux 解包构建、AppImage/tar.gz 产物与冻结 sidecar，并在 Xvfb + 临时 GTK/ATK 运行库下完成打包 AppImage 冒烟（无截图/人工视觉验收）。普通桌面环境仍需具备 GTK/ATK 等 Electron 运行库。
+- 本仓库当前未配置 GitHub remote：需推送 `v*` 标签由 release 工作流构建发布，或按 [桌面版指南](docs/desktop.md) 本地构建；首次发布建议先手动触发 `workflow_dispatch` 验证三平台构建（只构建，不发布）。操作步骤与回滚见 [发布流程与回滚手册](docs/release-process.md)；产物随附的 `SHA256SUMS-<platform>.txt` 仅用于完整性校验，不等同代码签名。
+- 未配置正式代码签名/公证（Windows 未签名，macOS 为 ad-hoc 签名、未公证）；macOS 仅 arm64；Intel Mac 请用源码或 Docker。
 - 内置 FFmpeg 为 GPL 构建，分发需遵守 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 GPL 义务。
 
 ### 0.1.0 — MVP
@@ -210,4 +214,4 @@ uv run vidtrans check
 
 ## English summary
 
-Video Translator turns a YouTube or Bilibili link into a subtitled video in one web flow: download, platform captions or cloud-first ASR (with optional local GPU/CPU fallback), OpenAI-compatible translation, optional cloud TTS dubbing, hard or soft subtitles, and upload to local storage, S3 or WebDAV. Version 0.2.0 adds an Electron desktop app and a unified Windows/macOS/Linux release pipeline that bundles the frozen Python backend, Pop Material SPA, and ffmpeg/ffprobe (including local ASR dependencies). It also supports native `uv` and optional Docker Compose, uses a persistent SQLite queue with a background worker, and ships a Pop Material React UI with light/dark themes. The MVP backend is verified with fake providers, ffmpeg integration tests and a real-HTTP smoke test; the Linux desktop unpacked build and frozen sidecar were verified locally, while Windows/macOS release builds, code signing, real cloud keys, cookies and GPU hardware still require target-environment acceptance (see `docs/desktop.md`, `docs/spikes.md` and `docs/deployment.md`). License: non-commercial use; commercial use requires authorization.
+Video Translator turns a YouTube or Bilibili link into a subtitled video in one web flow: download, platform captions or cloud-first ASR (with optional local GPU/CPU fallback), OpenAI-compatible translation, optional cloud TTS dubbing, hard or soft subtitles, and upload to local storage, S3 or WebDAV. Version 0.2.0 adds an Electron desktop app and a unified Windows/macOS/Linux release pipeline that bundles the frozen Python backend, Pop Material SPA, and ffmpeg/ffprobe (including local ASR dependencies). It also supports native `uv` and optional Docker Compose, uses a persistent SQLite queue with a background worker, and ships a Pop Material React UI with light/dark themes. The MVP backend is verified with fake providers, ffmpeg integration tests and a real-HTTP smoke test; the Linux desktop AppImage/tar.gz builds, frozen sidecar and a headless Xvfb smoke of the packaged AppImage were verified locally, while Windows/macOS release builds, GitHub Actions cloud runs, code signing, real cloud keys, cookies and GPU hardware still require target-environment acceptance (see `docs/desktop.md`, `docs/spikes.md` and `docs/deployment.md`). The release workflow runs version/test validation, bundle verification and SHA-256 checksums before publishing, and only tag pushes create a GitHub Release (manual dispatch builds without publishing). License: non-commercial use; commercial use requires authorization.

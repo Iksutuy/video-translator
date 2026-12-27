@@ -9,7 +9,7 @@ Video Translator 把 YouTube / 哔哩哔哩链接变成带字幕的视频：粘�
 
 ### 桌面发布版（Windows / macOS / Linux，推荐）
 
-从 GitHub Release 下载对应平台产物（Windows `VideoTranslator-0.2.0-win-x64.exe` 或便携 zip；macOS arm64 dmg；Linux AppImage / tar.gz），安装或解压后直接运行。桌面版会启动内置后端与内置 ffmpeg，并打开 Pop Material 窗口，无需浏览器或单独安装依赖。数据目录在系统用户数据目录，日志在 `<userData>/logs/backend.log`。完整步骤、签名提示与故障排查见 [桌面版指南](desktop.md)。
+从 GitHub Release 下载对应平台产物（Windows `VideoTranslator-0.2.0-win-x64.exe` 或 `VideoTranslator-0.2.0-win-x64.zip`；macOS arm64 `VideoTranslator-0.2.0-mac-arm64.dmg`；Linux `VideoTranslator-0.2.0-linux-x86_64.AppImage` 或 `VideoTranslator-0.2.0-linux-x64.tar.gz`），安装或解压后直接运行。桌面版会启动内置后端与内置 ffmpeg，并打开 Pop Material 窗口，无需浏览器或单独安装依赖。数据目录在系统用户数据目录（Windows `%APPDATA%\Video Translator\data`），日志在 `<userData>/logs/backend.log`。发布产物需由 GitHub Release（推送 `v*` 标签由 release 工作流构建）或本地构建提供；当前仓库未配置 GitHub remote。完整步骤、签名提示与故障排查见 [桌面版指南](desktop.md)。
 
 ### 源码 / 浏览器
 
@@ -24,7 +24,7 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 
 ## 2. 登录
 
-- 未配置 `VIDTRANS_AUTH_PASSWORD_HASH` 且未启用 `VIDTRANS_TRUST_PROXY_AUTH` 时无需登录，页面直接进入首页（仅适合本机使用）。
+- 未配置 `VIDTRANS_AUTH_PASSWORD_HASH` 且未启用 `VIDTRANS_TRUST_PROXY_AUTH` 时无需登录，页面直接进入首页（仅适合本机使用）。桌面版默认即此模式（只监听回环地址）；如需桌面版密码，按 [桌面版指南](desktop.md) §2.1 设置 `VIDTRANS_AUTH_PASSWORD_HASH`。
 - 配置 `VIDTRANS_AUTH_PASSWORD_HASH` 后，页面会跳到登录页；输入部署者设置的密码即可。登录状态保存在 HttpOnly 会话 Cookie 中，有效期 7 天，过期后重新登录。
 - 启用反向代理认证（`VIDTRANS_TRUST_PROXY_AUTH=true`，见部署指南第 4 节）时，由可信反向代理携带 `X-Forwarded-User` 完成认证；未经代理直接访问会返回 401，密码登录接口返回 `proxy_auth_required`。
 - 首页右上角/设置中可退出登录。
@@ -187,7 +187,7 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 先在设置页点「测试连接」：本地后端检查目录可写，S3 检查 bucket / 凭据，WebDAV 检查地址与账号；修正后在任务详情点重试，已完成阶段不会重跑。
 
 **数据存在哪里？如何备份 / 迁移？**
-原生在 `data/`，Docker 在命名卷 `video-translator_vidtrans-data`。至少备份 `vidtrans.db` 与 `secret.key`；API Key、Cookie、上传凭据用 `secret.key` 加密，丢失后需重新填写。详见 [部署指南](deployment.md) 第 5 节。
+原生在 `data/`，Docker 在命名卷 `video-translator_vidtrans-data`，桌面版在系统用户数据目录的 `data/`（Windows `%APPDATA%\Video Translator\data`，macOS `~/Library/Application Support/Video Translator/data`，Linux `~/.config/Video Translator/data`）。至少备份 `vidtrans.db` 与 `secret.key`；API Key、Cookie、上传凭据用 `secret.key` 加密，丢失后需重新填写。详见 [部署指南](deployment.md) 第 5 节与 [桌面版指南](desktop.md) §5。
 
 **支持播放列表、多任务并行、双语字幕或字幕编辑吗？**
 MVP 不支持。当前是单用户、单任务串行，只处理单个视频链接；双语字幕、字幕编辑器、播放列表、多用户与 QSV/AMF/VAAPI 在后续路线中。

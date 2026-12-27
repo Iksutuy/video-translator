@@ -2,7 +2,7 @@
 
 本文覆盖 Video Translator 的三种使用方式：**桌面发布版**（Windows/macOS/Linux，内置后端与 ffmpeg，见 [桌面版指南](desktop.md)）、**源码原生运行**（开发 / 有 GPU 的桌面）与 **Docker Compose**（NAS / 服务器）。架构、接口与安全设计的完整说明见 [设计方案](design.md)，日常使用见 [用户指南](user-guide.md)。
 
-> **Windows 普通用户**：优先下载 GitHub Release 的 `VideoTranslator-0.2.0-win-x64.exe` 或便携 zip；无需安装 Python/Node/ffmpeg，详见 [桌面版指南 §2](desktop.md#2-windows-使用)。以下 2–5 节是源码与服务器部署细节。
+> **Windows 普通用户**：优先下载 GitHub Release 的 `VideoTranslator-0.2.0-win-x64.exe` 或 `VideoTranslator-0.2.0-win-x64.zip`；无需安装 Python/Node/ffmpeg，详见 [桌面版指南 §2](desktop.md#2-windows-使用)。发布产物需由标签触发 release 工作流或本地构建（见 [发布流程](release-process.md)）；以下 2–5 节是源码与服务器部署细节。
 
 - 单用户、单任务串行；同一时间只运行一个 worker（`vidtrans serve` 内嵌线程，或独立 `vidtrans worker`，二选一）。
 - 默认只监听 `127.0.0.1`；对局域网或公网开放前必须启用认证（或可信反向代理认证）。
@@ -260,6 +260,7 @@ video.example.com {
 | `cache/` | 翻译 / TTS 缓存 |
 | `logs/` | 日志 |
 | `.env`（项目根，不在卷内） | 进程级配置与登录哈希（Compose 读取） |
+| 桌面版数据目录 | Electron userData 下的 `data/`（Windows `%APPDATA%\Video Translator\data`、macOS `~/Library/Application Support/Video Translator/data`、Linux `~/.config/Video Translator/data`）；日志在 `<userData>/logs/` |
 
 ### 5.2 备份
 
@@ -294,6 +295,7 @@ docker compose up -d
 
 - **原生**：先备份；`git pull`；`uv sync`；`pnpm --dir web install && pnpm --dir web build`；重启 `vidtrans serve` / `vidtrans worker`。Alembic 迁移在 API 与 worker 启动时自动执行（`run_migrations`），无需手工迁移。
 - **Docker**：先备份；`git pull`（或更新发布镜像）；`docker compose build --pull && docker compose up -d`。数据卷保留，容器启动时自动迁移。
+- **桌面版**：安装新版本即可，系统用户数据目录中的 `data/` 保留；备份 / 迁移见 [桌面版指南](desktop.md) §5。
 - **yt-dlp 更新**：yt-dlp 随 Python 依赖安装；原生可 `uv lock --upgrade-package yt-dlp && uv sync` 后重启；Docker 重新构建镜像。
 - **回退**：旧镜像/旧代码 + 备份数据。迁移通常向前兼容，但仍建议升级前备份 `vidtrans.db` 与 `secret.key`。
 
@@ -342,7 +344,10 @@ docker compose up -d
 - Linux ffmpeg 集成测试（安装 ffmpeg、`fonts-noto-cjk` 后跑全量 pytest）；
 - 环境自检包装脚本 `scripts/check_env.py`；
 - 前端 lint / test / build（pnpm 12.18.0 + Node 22）；
+- 桌面壳 lint / test / build（pnpm 12.18.0 + Node 22；CI 设置 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`，不运行图形窗口）；
 - Compose 校验（`docker compose config` + 断言恰好一个 worker、API 为 `serve --no-worker`、端口只发布到 `127.0.0.1`、worker 主机回环且健康检查关闭）与 Docker 镜像构建；
 - 镜像构建后在容器内运行 `vidtrans check`，验证 ffmpeg / libass / 字体 / yt-dlp 可用。
 
 本地无 Docker 守护进程时，至少用 YAML 解析验证 Compose 结构，并记录镜像未实际构建运行；完整校验以 CI 的 Docker 任务为准。
+
+桌面版三平台发布构建、版本/测试门禁、产物校验、校验和与 GitHub Release 由 `.github/workflows/release.yml` 负责，操作手册见 [发布流程](release-process.md) 与 [桌面版指南](desktop.md) §4.4。本地环境只验证了 Linux 产物与 Xvfb 冒烟；Windows / macOS 云端构建需由 GitHub 运行器验证。
