@@ -59,6 +59,32 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
+      - name: Headless Electron smoke (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libnss3 libxss1 libgbm1 libasound2t64 \
+            || sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libnss3 libxss1 libgbm1 libasound2
+          CONFIG="$RUNNER_TEMP/vidtrans-desktop-config"
+          CACHE="$RUNNER_TEMP/vidtrans-desktop-cache"
+          mkdir -p "$CONFIG" "$CACHE"
+          set +e
+          XDG_CONFIG_HOME="$CONFIG" XDG_CACHE_HOME="$CACHE" timeout 25s xvfb-run -a \
+            desktop/release/linux-unpacked/video-translator --no-sandbox > "$RUNNER_TEMP/desktop-smoke.log" 2>&1
+          code=$?
+          set -e
+          if [ "$code" -ne 124 ] && [ "$code" -ne 0 ]; then
+            cat "$RUNNER_TEMP/desktop-smoke.log"
+            exit "$code"
+          fi
+          LOG="$CONFIG/Video Translator/logs/backend.log"
+          test -f "$LOG"
+          grep -q "Uvicorn running" "$LOG"
+          grep -q "GET /api/v1/health" "$LOG"
+          grep -q "GET /api/v1/options" "$LOG"
+          echo "desktop headless smoke OK"
+
       - name: List release artifacts
         shell: bash
         run: |
