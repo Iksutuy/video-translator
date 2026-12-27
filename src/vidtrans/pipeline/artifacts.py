@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -66,16 +67,97 @@ class ArtifactManifest:
     def is_complete(self, stage: str) -> bool:
         """Return whether a stage is recorded and all files are non-empty."""
 
+        files = self._present_files(stage)
+        return files is not None
+
+    def validate(
+        self,
+        stage: str,
+        *,
+        media_probe: Callable[[Path], Any] | None = None,
+    ) -> bool:
+        """Return whether a stage is complete and its artifacts are usable.
+
+        Besides existence and non-empty size, media files are checked through
+        ``media_probe`` (ffprobe in production), subtitle files through the
+        shared parsers, and JSON files through ``json.loads``. ``media_probe``
+        must expose ``has_video``/``has_audio`` and ``duration_ms``.
+        """
+
+        files = self._present_files(stage)
+        if files is None:
+            return False
+        return all(
+            self._validate_file(str(kind), path, media_probe)
+            for kind, path in files.items()
+        )
+
+    def _present_files(self, stage: str) -> dict[str, Path] | None:
+        """Return existing non-empty stage files keyed by artifact kind."""
+
         entry = self.stages.get(stage)
         if not entry:
-            return False
+            return None
         files = entry.get("files") or {}
         if not files:
-            return False
-        for name in files.values():
+            return None
+        present: dict[str, Path] = {}
+        for kind, name in files.items():
             path = self.workdir / str(name)
-            if not path.exists() or path.stat().st_size <= 0:
+            try:
+                if not path.is_file() or path.stat().st_size <= 0:
+                    return None
+            except OSError:
+                return None
+            present[str(kind)] = path
+        return present
+
+    @staticmethod
+    def _validate_file(
+        kind: str,
+        path: Path,
+        media_probe: Callable[[Path], Any] | None,
+    ) -> bool:
+        """Validate one artifact according to its kind and extension."""
+
+        suffix = path.suffix.lower()
+        if kind in {"video", "output"}:
+            if media_probe is None:
                 return False
+            try:
+                info = media_probe(path)
+            except Exception:  # noqa: BLE001 - unreadable media is incomplete
+                return False
+            return bool(info.has_video and info.duration_ms > 0)
+        if kind == "dub":
+            if media_probe is None:
+                return False
+            try:
+                info = media_probe(path)
+            except Exception:  # noqa: BLE001 - unreadable media is incomplete
+                return False
+            return bool(info.has_audio and info.duration_ms > 0)
+        if kind in {"caption", "srt", "vtt"} or suffix in {".srt", ".vtt"}:
+            from vidtrans.subtitles.cues import parse_srt, parse_vtt
+
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+                cues = parse_vtt(text) if suffix == ".vtt" else parse_srt(text)
+            except Exception:  # noqa: BLE001 - malformed subtitles are incomplete
+                return False
+            return bool(cues)
+        if suffix == ".json":
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+            return isinstance(data, (dict, list))
+        if suffix == ".ass":
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return False
+            return "[script info]" in text[:2000].lower()
         return True
 
     def all_files(self) -> list[str]:

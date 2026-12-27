@@ -82,7 +82,20 @@ class AsrService:
             cuda_available=bool(self._cuda_detector()),
         )
 
-    def build_provider(self, mode: AsrMode, model_override: str | None = None) -> AsrProvider:
+    def build_provider(
+        self,
+        mode: AsrMode,
+        model_override: str | None = None,
+        *,
+        allow_cuda_fallback: bool = False,
+    ) -> AsrProvider:
+        """Build the concrete provider for a resolved mode.
+
+        ``allow_cuda_fallback`` makes local GPU selection use the provider's
+        ``auto`` device so a CUDA model load failure can fall back to CPU with a
+        warning when the user chose ``asr_provider=auto``.
+        """
+
         if self._provider_factory is not None:
             return self._provider_factory(mode)
         if mode == "cloud":
@@ -104,7 +117,7 @@ class AsrService:
             )
         local = self._settings_service.get_provider("local_asr")
         model_name = str(model_override or local.get("model") or "small")
-        device = "cuda" if mode == "local_gpu" else "cpu"
+        device = ("auto" if allow_cuda_fallback else "cuda") if mode == "local_gpu" else "cpu"
         compute_type = str(local.get("compute_type") or "auto")
         return FasterWhisperProvider(
             model_name=model_name,
@@ -124,7 +137,11 @@ class AsrService:
         model: str | None = None,
     ) -> TranscriptionResult:
         mode = self.resolve_mode(requested)
-        provider = self.build_provider(mode, model)
+        provider = self.build_provider(
+            mode,
+            model,
+            allow_cuda_fallback=(requested == "auto" and mode == "local_gpu"),
+        )
         segments = provider.transcribe(audio_path, language, on_progress, is_cancelled)
         return TranscriptionResult(
             segments=segments, mode=mode, warnings=list(getattr(provider, "warnings", []))

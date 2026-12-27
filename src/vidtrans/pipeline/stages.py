@@ -5,13 +5,14 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vidtrans.domain.errors import DownloadError, TtsError, ValidationError
+from vidtrans.domain.errors import DownloadError, TtsError, UploadError, ValidationError
 from vidtrans.domain.filenames import sanitize_filename
 from vidtrans.domain.languages import asr_language_code
 from vidtrans.domain.models import StageName
@@ -72,11 +73,14 @@ def _cookie_file(ctx: PipelineContext, platform: str) -> Iterator[Path | None]:
     if not text:
         yield None
         return
-    path = ctx.workdir / f".cookies-{site}.txt"
-    path.write_text(text, encoding="utf-8")
-    with suppress(OSError):
-        os.chmod(path, 0o600)
+    ctx.workdir.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".cookies-", suffix=".txt", dir=ctx.workdir)
+    path = Path(name)
     try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        with suppress(OSError):
+            os.chmod(path, 0o600)
         yield path
     finally:
         path.unlink(missing_ok=True)
@@ -381,6 +385,12 @@ def stage_upload(ctx: PipelineContext, backend: PipelineBackend, manifest: Artif
         name = manifest.files(stage).get(kind)
         if name:
             uploads.append((ctx.workdir / name, label))
+    total_bytes = sum(path.stat().st_size for path, _name in uploads if path.exists())
+    if total_bytes > ctx.settings.max_upload_bytes:
+        raise UploadError(
+            f"待上传文件共 {total_bytes // (1024 * 1024)} MB，超过上限 "
+            f"{ctx.settings.max_upload_bytes // (1024 * 1024)} MB"
+        )
     results = backend.upload(
         uploads,
         ctx.options,

@@ -413,6 +413,42 @@ class TaskRepository:
             session.flush()
             return _task_record(task)
 
+    def reset_stages_after(self, task_id: str, stage: str) -> None:
+        """Reset every non-skipped stage after ``stage`` back to pending.
+
+        Used when an upstream stage has to run again (for example after an
+        artifact was removed or found corrupt), so downstream stages rebuild
+        from the fresh upstream output instead of reusing stale artifacts.
+        """
+
+        order = {item.value: index for index, item in enumerate(STAGE_ORDER)}
+        if stage not in order:
+            raise ValueError(f"unknown stage: {stage}")
+        cutoff = order[stage]
+        with self._session_factory() as session, session.begin():
+            task = session.get(TaskRow, task_id)
+            if task is None:
+                raise NotFoundError(f"task not found: {task_id}")
+            rows = list(
+                session.scalars(select(TaskStageRow).where(TaskStageRow.task_id == task_id))
+            )
+            cleared: set[str] = set()
+            for row in rows:
+                if order.get(row.name, len(order)) <= cutoff:
+                    continue
+                if row.status == StageStatus.SKIPPED.value:
+                    continue
+                row.status = StageStatus.PENDING.value
+                row.progress = 0.0
+                row.message = ""
+                row.started_at = None
+                row.finished_at = None
+                cleared.add(row.name)
+            if task.current_stage in cleared:
+                task.current_stage = None
+            task.progress = self._overall_progress(rows)
+            session.flush()
+
     def requeue_stale(self, cutoff: datetime) -> int:
         with self._session_factory() as session, session.begin():
             rows = list(

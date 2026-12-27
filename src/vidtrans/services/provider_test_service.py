@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from vidtrans.config import Settings
+from vidtrans.logging import redact_text
+from vidtrans.providers.upload.base import redact_secrets
 from vidtrans.providers.upload.factory import (
     S3Config,
     WebDavConfig,
@@ -107,8 +109,13 @@ def test_provider(
             return _result(False, f"未知上传后端: {backend}")
         return _result(False, f"未知 provider: {provider}")
     except Exception as exc:  # noqa: BLE001 - surface only a short non-secret message
-        message = str(exc).replace("\n", " ")[:300]
-        return _result(False, f"连接失败: {message}")
+        try:
+            secrets = service.secret_values()
+        except Exception:  # noqa: BLE001 - never fail while reporting an error
+            secrets = []
+        message = str(exc).replace("\n", " ")
+        redacted = redact_text(redact_secrets(message, secrets), secrets)
+        return _result(False, f"连接失败: {redacted[:300]}")
 
 
 def _cuda_available() -> bool:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -207,26 +208,31 @@ def _run_render(
         if progress is not None:
             on_progress(progress)
 
-    result = runner.run(
-        command,
-        timeout_s=None,
-        is_cancelled=is_cancelled,
-        on_stdout_line=on_line,
-        capture_stdout=True,
-        cwd=workdir,
-    )
-    if result.cancelled:
-        raise TaskCancelled("压制已取消")
-    if result.timed_out:
-        raise RenderError("压制超时")
-    if not result.ok:
-        raise RenderError("ffmpeg 压制失败", detail=(result.stderr or result.stdout)[-1500:])
-    if not temp_output.exists() or temp_output.stat().st_size == 0:
-        raise RenderError("ffmpeg 没有生成有效输出")
     try:
-        temp_output.replace(output_path)
-    except OSError as exc:
-        raise RenderError("无法写入最终输出文件", detail=str(exc)) from exc
+        result = runner.run(
+            command,
+            timeout_s=None,
+            is_cancelled=is_cancelled,
+            on_stdout_line=on_line,
+            capture_stdout=True,
+            cwd=workdir,
+        )
+        if result.cancelled:
+            raise TaskCancelled("压制已取消")
+        if result.timed_out:
+            raise RenderError("压制超时")
+        if not result.ok:
+            raise RenderError("ffmpeg 压制失败", detail=(result.stderr or result.stdout)[-1500:])
+        if not temp_output.exists() or temp_output.stat().st_size == 0:
+            raise RenderError("ffmpeg 没有生成有效输出")
+        try:
+            temp_output.replace(output_path)
+        except OSError as exc:
+            raise RenderError("无法写入最终输出文件", detail=str(exc)) from exc
+    finally:
+        if temp_output.exists():
+            with suppress(OSError):
+                temp_output.unlink()
 
 
 def render_hard(

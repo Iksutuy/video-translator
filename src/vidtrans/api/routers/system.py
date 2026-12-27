@@ -14,9 +14,12 @@ from vidtrans.api.schemas import LoginRequest, ParseRequest
 from vidtrans.api.security import (
     SESSION_COOKIE,
     SESSION_MAX_AGE,
+    _trusted_proxy_auth,
     auth_enabled,
+    auth_required,
     check_same_origin,
     make_session,
+    proxy_auth_required,
     require_auth,
     session_valid,
     verify_password,
@@ -29,10 +32,29 @@ _failures_lock = threading.Lock()
 
 
 def _client_key(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    """Return a rate-limit key; only trust XFF from a loopback proxy."""
+
+    host = request.client.host if request.client else "unknown"
+    if host in {"127.0.0.1", "::1"}:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            candidate = forwarded.split(",")[0].strip()
+            if candidate:
+                return candidate
+    return host
+
+
+def _prune_failures(now: float) -> None:
+    """Drop expired buckets and enforce a hard upper bound."""
+
+    for key in list(_failures):
+        entries = [stamp for stamp in _failures[key] if now - stamp < 60]
+        if entries:
+            _failures[key] = entries
+        else:
+            del _failures[key]
+    while len(_failures) > 1024:
+        _failures.pop(next(iter(_failures)))
 
 
 def _check_login_rate(request: Request) -> None:
@@ -41,6 +63,9 @@ def _check_login_rate(request: Request) -> None:
     with _failures_lock:
         entries = [stamp for stamp in _failures.get(key, []) if now - stamp < 60]
         _failures[key] = entries
+        if len(_failures) > 1024:
+            _prune_failures(now)
+            entries = _failures.get(key, [])
         if len(entries) >= 8:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -50,8 +75,11 @@ def _check_login_rate(request: Request) -> None:
 
 def _record_failure(request: Request) -> None:
     key = _client_key(request)
+    now = time.monotonic()
     with _failures_lock:
-        _failures.setdefault(key, []).append(time.monotonic())
+        if len(_failures) > 1024:
+            _prune_failures(now)
+        _failures.setdefault(key, []).append(now)
 
 
 class HealthResponse(BaseModel):
@@ -73,9 +101,13 @@ def auth_status(request: Request) -> dict[str, Any]:
     """Public auth state for the login screen."""
 
     settings = request.app.state.settings
-    enabled = auth_enabled(settings)
-    authenticated = not enabled or session_valid(settings, request.cookies.get(SESSION_COOKIE))
-    return {"auth_enabled": enabled, "authenticated": authenticated}
+    required = auth_required(settings)
+    authenticated = (
+        not required
+        or _trusted_proxy_auth(request)
+        or session_valid(settings, request.cookies.get(SESSION_COOKIE))
+    )
+    return {"auth_enabled": required, "authenticated": authenticated}
 
 
 @router.post("/auth/login")
@@ -86,6 +118,11 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict[s
     _check_login_rate(request)
     settings = request.app.state.settings
     if not auth_enabled(settings):
+        if proxy_auth_required(settings):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"code": "proxy_auth_required", "message": "当前由反向代理认证，请通过代理访问"},
+            )
         return {"ok": True}
     if not verify_password(settings, payload.password):
         _record_failure(request)
@@ -106,9 +143,10 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict[s
 
 
 @router.post("/auth/logout")
-def logout(response: Response) -> dict[str, bool]:
-    """Clear the session cookie."""
+def logout(request: Request, response: Response) -> dict[str, bool]:
+    """Clear the session cookie (same-origin only)."""
 
+    check_same_origin(request)
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}
 

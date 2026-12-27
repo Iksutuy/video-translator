@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from vidtrans import __version__
+from vidtrans.api.deps import MAX_CONCURRENT_PROBES
 from vidtrans.api.routers import media, system, tasks
 from vidtrans.api.routers import settings as settings_router
 from vidtrans.config import Settings, load_settings
@@ -28,9 +29,23 @@ from vidtrans.infra.migrate import run_migrations
 from vidtrans.infra.queue import TaskQueue
 from vidtrans.infra.repository import CacheRepository, SettingsRepository, TaskRepository
 from vidtrans.infra.secrets import SecretStore
-from vidtrans.logging import configure_logging
+from vidtrans.logging import configure_logging, redact_text
 from vidtrans.pipeline.runtime import RuntimeBackend
 from vidtrans.services.settings_service import SettingsService
+
+
+def _redact_error_content(app: FastAPI, content: dict[str, Any]) -> dict[str, Any]:
+    """Redact configured secrets from user-facing error payloads."""
+
+    try:
+        secrets = app.state.settings_service.secret_values()
+    except Exception:  # noqa: BLE001 - never fail while reporting an error
+        secrets = []
+    for key in ("message", "detail"):
+        value = content.get(key)
+        if isinstance(value, str):
+            content[key] = redact_text(value, secrets)
+    return content
 
 
 def _status_for(exc: VidtransError) -> int:
@@ -90,6 +105,7 @@ def create_app(
     app.state.client_factory = client_factory
     app.state.parse_cache = {}
     app.state.parse_lock = threading.Lock()
+    app.state.parse_semaphore = threading.BoundedSemaphore(MAX_CONCURRENT_PROBES)
 
     app.include_router(system.router)
     app.include_router(tasks.router)
@@ -97,15 +113,17 @@ def create_app(
     app.include_router(media.router)
 
     @app.exception_handler(VidtransError)
-    async def handle_vidtrans_error(_request: Request, exc: VidtransError) -> JSONResponse:
-        return JSONResponse(status_code=_status_for(exc), content=exc.to_dict())
+    async def handle_vidtrans_error(request: Request, exc: VidtransError) -> JSONResponse:
+        content = _redact_error_content(request.app, exc.to_dict())
+        return JSONResponse(status_code=_status_for(exc), content=content)
 
     @app.exception_handler(HTTPException)
-    async def handle_http_error(_request: Request, exc: HTTPException) -> JSONResponse:
+    async def handle_http_error(request: Request, exc: HTTPException) -> JSONResponse:
         if isinstance(exc.detail, dict):
             content = exc.detail
         else:
             content = {"code": "http_error", "message": str(exc.detail)}
+        content = _redact_error_content(request.app, content)
         return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
 
     _mount_frontend(app, settings)

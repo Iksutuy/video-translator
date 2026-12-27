@@ -162,7 +162,9 @@ class FakeBackend:
 
         self._record("render_soft")
         output_path.write_bytes(b"fake-output")
-        (output_path.parent / "subs.srt").write_text("1\n", encoding="utf-8")
+        (output_path.parent / "subs.srt").write_text(
+            "1\n00:00:00,000 --> 00:00:01,000\nfake subtitle\n", encoding="utf-8"
+        )
         on_progress(1.0)
         return RenderResult(str(output_path), "soft", 10_000, "copy")
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -36,9 +37,18 @@ def _write_secret_file(path: Path) -> str:
     try:
         fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        return path.read_text(encoding="utf-8").strip()
+        # Another process (API/worker) may have created the file but not yet
+        # flushed its content; briefly wait for a non-empty key.
+        for _ in range(100):
+            existing = path.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing
+            time.sleep(0.01)
+        raise ValueError("secret.key exists but is empty; remove it or set VIDTRANS_SECRET_KEY") from None
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(value)
+        handle.flush()
+        os.fsync(handle.fileno())
     return value
 
 

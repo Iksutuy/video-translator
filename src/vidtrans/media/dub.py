@@ -22,6 +22,19 @@ class DubChunk:
     clips: tuple[TtsClip, ...]
 
 
+def _concat_list_entry(path: Path) -> str:
+    """Format one FFmpeg concat-demuxer entry safely on every platform.
+
+    FFmpeg's concat demuxer treats backslashes as escape characters, so Windows
+    paths must use forward slashes. Single quotes are escaped using the
+    demuxer's quoting convention.
+    """
+
+    posix = str(path).replace("\\", "/")
+    escaped = posix.replace("'", "'\\''")
+    return f"file '{escaped}'"
+
+
 @dataclass(slots=True)
 class DubResult:
     """Result of assembling a dub track."""
@@ -219,10 +232,7 @@ def build_dub_track(
             shutil.copyfile(chunk_paths[0], output_path)
         else:
             concat_file = workdir / "concat.txt"
-            lines = []
-            for path in chunk_paths:
-                escaped = str(path).replace("'", "'\\''")
-                lines.append(f"file '{escaped}'")
+            lines = [_concat_list_entry(path) for path in chunk_paths]
             concat_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
             result = active_runner.run(
                 [

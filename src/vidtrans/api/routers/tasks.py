@@ -24,6 +24,34 @@ _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _TERMINAL = {TaskStatus.SUCCEEDED.value, TaskStatus.FAILED.value, TaskStatus.CANCELLED.value}
 
 
+def _parse_range(range_header: str, size: int) -> tuple[int, int] | None:
+    """Parse one single-range ``bytes`` header; return None when unsatisfiable."""
+
+    match = _RANGE_RE.match(range_header.strip())
+    if not match:
+        return None
+    raw_start, raw_end = match.groups()
+    if raw_start == "" and raw_end == "":
+        return None
+    if size <= 0:
+        return None
+    try:
+        if raw_start == "":
+            suffix_length = int(raw_end)
+            if suffix_length <= 0:
+                return None
+            start = max(0, size - suffix_length)
+            end = size - 1
+        else:
+            start = int(raw_start)
+            end = int(raw_end) if raw_end else size - 1
+    except ValueError:
+        return None
+    if start >= size or start > end:
+        return None
+    return start, min(end, size - 1)
+
+
 def _detail(request: Request, task_id: str) -> dict[str, Any]:
     task = get_task_or_404(request.app, task_id)
     return task_detail(request.app, task)
@@ -170,20 +198,12 @@ def download_artifact(
     start, end = 0, max(0, size - 1)
     status_code = 200
     if range_header:
-        match = _RANGE_RE.match(range_header.strip())
-        if not match:
+        parsed = _parse_range(range_header, size)
+        if parsed is None:
             raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{size}"})
-        raw_start, raw_end = match.groups()
-        if raw_start == "" and raw_end:
-            start = max(0, size - int(raw_end))
-        else:
-            start = int(raw_start or 0)
-            end = int(raw_end) if raw_end else size - 1
-        if start >= size or start > end:
-            raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{size}"})
-        end = min(end, size - 1)
+        start, end = parsed
         status_code = 206
-    length = max(0, end - start + 1)
+    length = 0 if size == 0 else max(0, end - start + 1)
 
     def chunks():
         with path.open("rb") as handle:

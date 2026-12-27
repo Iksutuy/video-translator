@@ -69,15 +69,27 @@ def _trusted_proxy_auth(request: Request) -> bool:
     }
 
 
+def auth_required(settings: Settings) -> bool:
+    """Return whether API requests must carry a session or proxy identity."""
+
+    return auth_enabled(settings) or bool(settings.trust_proxy_auth)
+
+
+def proxy_auth_required(settings: Settings) -> bool:
+    """Return whether trusted-proxy authentication is the active auth mode."""
+
+    return bool(settings.trust_proxy_auth) and not auth_enabled(settings)
+
+
 def require_auth(request: Request) -> None:
-    """FastAPI dependency enforcing login when auth is configured."""
+    """FastAPI dependency enforcing login or trusted-proxy identity."""
 
     settings: Settings = request.app.state.settings
-    if not auth_enabled(settings):
-        return
     if _trusted_proxy_auth(request):
         return
-    if not session_valid(settings, request.cookies.get(SESSION_COOKIE)):
+    if auth_enabled(settings) and session_valid(settings, request.cookies.get(SESSION_COOKIE)):
+        return
+    if auth_required(settings):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "unauthorized", "message": "请先登录"},

@@ -200,3 +200,30 @@ def test_spa_static_fallback(tmp_path: Path) -> None:
     assert client.get("/history").text == '<div id="root">app</div>'
     assert client.get("/assets/app.js").text == "console.log('ok')"
     assert client.get("/api/v1/does-not-exist").status_code == 404
+
+
+def test_trusted_proxy_auth_requires_header_and_loopback(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        secret_key=Fernet.generate_key().decode(),
+        host="0.0.0.0",
+        trust_proxy_auth=True,
+    )
+    app = create_app(settings, providers=FakeBackend())
+    local = TestClient(app, client=("127.0.0.1", 12345))
+    assert local.get("/api/v1/auth/status").json() == {
+        "auth_enabled": True,
+        "authenticated": False,
+    }
+    assert local.get("/api/v1/options").status_code == 401
+    assert local.post("/api/v1/auth/login", json={"password": "x"}).json()["code"] == "proxy_auth_required"
+    proxied = local.get("/api/v1/options", headers={"X-Forwarded-User": "alice"})
+    assert proxied.status_code == 200
+    assert (
+        local.get("/api/v1/auth/status", headers={"X-Forwarded-User": "alice"}).json()["authenticated"]
+        is True
+    )
+    remote = TestClient(app, client=("10.0.0.5", 12345))
+    assert remote.get("/api/v1/options", headers={"X-Forwarded-User": "alice"}).status_code == 401

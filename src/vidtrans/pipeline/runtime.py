@@ -37,6 +37,10 @@ from vidtrans.services.settings_service import SettingsService
 from vidtrans.services.translation_service import TranslationService
 from vidtrans.services.tts_service import TtsService
 
+# Share of the TTS stage progress spent on per-cue synthesis; the remaining
+# share covers assembling the chunked dub track.
+_SYNTHESIS_PROGRESS_SHARE = 0.85
+
 
 class RuntimeBackend:
     """Connect pipeline stage calls to concrete providers."""
@@ -166,7 +170,9 @@ class RuntimeBackend:
         )
         service = TtsService(
             provider,
-            provider_model=str(config["model"]),
+            # Cache entries must not be shared across different TTS providers
+            # that happen to use the same model name.
+            provider_model=f"{config['base_url']}|{config['model']}",
             cache_dir=self.settings.tts_cache_dir,
             cache=self.cache,
             duration_probe=lambda path: self.probe_media(path).duration_ms,
@@ -181,27 +187,41 @@ class RuntimeBackend:
             max_duration_s=self.settings.max_tts_duration_s,
             response_format=response_format,
         )
+        def report_synthesis(value: float) -> None:
+            clamped = min(1.0, max(0.0, value))
+            on_progress(clamped * _SYNTHESIS_PROGRESS_SHARE)
+
         result = service.synthesize_cues(
             cues,
             request,
-            on_progress,
+            report_synthesis,
             is_cancelled,
             video_duration_ms=video_duration_ms,
         )
         ffmpeg = self.settings.ffmpeg_path
         if not ffmpeg:
             raise TtsError("找不到 ffmpeg，无法合成配音轨")
+        source_audio: Path | None = None
+        if options.dubbing_mode == "mix" and self.probe_media(original_audio).has_audio:
+            source_audio = original_audio
+
+        def report_dub(value: float) -> None:
+            clamped = min(1.0, max(0.0, value))
+            on_progress(
+                _SYNTHESIS_PROGRESS_SHARE + (1.0 - _SYNTHESIS_PROGRESS_SHARE) * clamped
+            )
+
         return build_dub_track(
             result.clips,
             video_duration_ms,
             options.dubbing_mode,
-            original_audio if options.dubbing_mode == "mix" else None,
+            source_audio,
             output_path,
             mix_volume=options.tts_mix_original_volume,
             ffmpeg_path=ffmpeg,
             runner=self.runner,
             is_cancelled=is_cancelled,
-            on_progress=None,
+            on_progress=report_dub,
         )
 
     def _encoder(self, options: TaskOptions):

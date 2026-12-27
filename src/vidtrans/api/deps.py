@@ -7,7 +7,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ from vidtrans.services.settings_service import SettingsService
 from vidtrans.subtitles.ass import STYLE_PRESETS
 
 _PARSE_TTL_S = 600
+MAX_CONCURRENT_PROBES = 2
 _LOCAL_ASR_MODELS = [
     {"id": "tiny", "label": "tiny（最快，低准确率）"},
     {"id": "base", "label": "base"},
@@ -231,7 +232,9 @@ def probe_video(app, url: str) -> VideoInfo:
     from vidtrans.platforms.urls import validate_source_url
 
     ref = validate_source_url(url)
-    with cookie_file_for(app, ref.platform) as cookie_path:
+    semaphore = getattr(app.state, "parse_semaphore", None)
+    gate = semaphore if semaphore is not None else nullcontext()
+    with gate, cookie_file_for(app, ref.platform) as cookie_path:
         info = app.state.backend.probe(ref.canonical_url, cookie_path)
     payload = {
         "platform": info.platform,

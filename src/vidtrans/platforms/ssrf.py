@@ -152,6 +152,8 @@ def assert_public_url(url: str, resolver: Resolver | None = None) -> None:
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
         raise SSRFError("缩略图地址不合法")
+    if parts.username is not None or parts.password is not None:
+        raise SSRFError("缩略图地址不能包含凭据")
     assert_public_host(parts.hostname.lower(), resolver)
 
 

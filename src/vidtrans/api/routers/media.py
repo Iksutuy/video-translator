@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -13,6 +14,9 @@ from vidtrans.platforms import ssrf
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_auth)])
 _MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024
+_REMOTE_IMAGE_TYPES = frozenset(
+    {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"}
+)
 
 
 @router.get("/thumbnails/{task_id}")
@@ -28,7 +32,7 @@ def thumbnail(task_id: str, request: Request) -> Response:
             return Response(content=path.read_bytes(), media_type=_image_type(path.suffix))
 
     cached = request.app.state.parse_cache.get(task.source_url)
-    if not cached:
+    if not cached or cached[0] <= time.monotonic():
         raise HTTPException(status_code=404, detail={"code": "thumbnail_not_found", "message": "暂无缩略图"})
     url = cached[1].get("thumbnail_url")
     if not url:
@@ -39,15 +43,35 @@ def thumbnail(task_id: str, request: Request) -> Response:
         raise HTTPException(status_code=404, detail={"code": "thumbnail_not_found", "message": "缩略图地址不可用"}) from exc
     import httpx
 
+    not_found = HTTPException(
+        status_code=404, detail={"code": "thumbnail_not_found", "message": "暂无缩略图"}
+    )
+    payload: bytearray | None = None
+    media_type = ""
     try:
-        with httpx.Client(follow_redirects=False, timeout=5.0) as client:
-            remote = client.get(url)
+        with (
+            httpx.Client(follow_redirects=False, timeout=5.0) as client,
+            client.stream("GET", url) as remote,
+        ):
+            content_type = remote.headers.get("content-type", "")
+            media_type = content_type.split(";")[0].strip().lower()
+            if remote.status_code != 200 or media_type not in _REMOTE_IMAGE_TYPES:
+                raise not_found
+            declared = remote.headers.get("content-length", "").strip()
+            if declared.isdigit() and int(declared) > _MAX_THUMBNAIL_BYTES:
+                raise not_found
+            payload = bytearray()
+            for chunk in remote.iter_bytes():
+                if len(payload) + len(chunk) > _MAX_THUMBNAIL_BYTES:
+                    raise not_found
+                payload.extend(chunk)
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail={"code": "thumbnail_fetch_failed", "message": "缩略图获取失败"}) from exc
-    content_type = remote.headers.get("content-type", "")
-    if remote.status_code != 200 or not content_type.startswith("image/") or len(remote.content) > _MAX_THUMBNAIL_BYTES:
-        raise HTTPException(status_code=404, detail={"code": "thumbnail_not_found", "message": "暂无缩略图"})
-    return Response(content=remote.content, media_type=content_type.split(";")[0], headers={"Cache-Control": "private, max-age=600"})
+    return Response(
+        content=bytes(payload or b""),
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=600"},
+    )
 
 
 def _image_type(suffix: str) -> str:

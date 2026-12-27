@@ -23,6 +23,18 @@ _STAGE_HANDLERS: dict[StageName, Callable[..., stages.StageResult]] = {
     StageName.UPLOAD: stages.stage_upload,
 }
 
+# Stages whose artifacts feed later stages; rerunning one invalidates all
+# downstream stages so stale outputs from an earlier attempt are never reused.
+_DEPENDENT_STAGES = frozenset(
+    {
+        StageName.DOWNLOAD,
+        StageName.SOURCE,
+        StageName.TRANSLATE,
+        StageName.TTS,
+        StageName.RENDER,
+    }
+)
+
 
 def _stage_handler(stage: StageName) -> Callable[..., stages.StageResult]:
     return _STAGE_HANDLERS[stage]
@@ -69,10 +81,14 @@ def run_task(
         status = current_stages.get(stage.value)
         if status == StageStatus.SKIPPED.value:
             continue
-        if status == StageStatus.SUCCEEDED.value and manifest.is_complete(stage.value):
+        if status == StageStatus.SUCCEEDED.value and manifest.validate(
+            stage.value, media_probe=backend.probe_media
+        ):
             continue
         if cancel_check():
             return _cancel(task, repository, active_logger, stage)
+        if stage in _DEPENDENT_STAGES:
+            repository.reset_stages_after(task.id, stage.value)
         repository.update_stage(task.id, stage, StageStatus.RUNNING, 0.0, "")
         try:
             handler = _stage_handler(stage)
@@ -85,7 +101,8 @@ def run_task(
             repository.update_stage(task.id, stage, StageStatus.CANCELLED, message="已取消")
             return _cancel(task, repository, active_logger, stage)
         except VidtransError as exc:
-            active_logger.error(f"{stage.value} 阶段失败: {exc.code}: {exc.message}")
+            detail = f" | {exc.detail}" if exc.detail else ""
+            active_logger.error(f"{stage.value} 阶段失败: {exc.code}: {exc.message}{detail}")
             repository.update_stage(task.id, stage, StageStatus.FAILED, message=exc.message)
             repository.fail_task(
                 task.id,

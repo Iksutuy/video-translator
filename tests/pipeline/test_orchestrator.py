@@ -115,3 +115,13 @@ def test_soft_render_path(session_factory, settings) -> None:
     result = run_task(task, backend=backend, settings=settings, repository=repo)
     assert result.status == TaskStatus.SUCCEEDED
     assert "render_soft" in backend.calls
+
+
+def test_upload_size_limit_fails_before_upload(session_factory, settings) -> None:
+    repo, task = start(session_factory)
+    backend = FakeBackend(captions=True)
+    settings.max_upload_bytes = 5
+    result = run_task(task, backend=backend, settings=settings, repository=repo)
+    assert result.status == TaskStatus.FAILED
+    assert result.error_code == "upload_error"
+    assert "upload" not in backend.calls
