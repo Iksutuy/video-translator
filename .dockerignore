@@ -1,0 +1,30 @@
+# Keep the build context small and never send secrets or local state.
+.git
+.github
+.venv
+.env
+.env.*
+!.env.example
+data
+models
+docs
+tests
+scripts
+*.log
+*.key
+cookies*.txt
+
+# Frontend dependencies and build output are produced inside the image.
+web/node_modules
+web/dist
+web/.vite
+
+# Python caches and coverage
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+*.egg-info

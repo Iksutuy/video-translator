@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          python-version: "3.12"
+      - name: Sync dependencies
+        run: uv sync --frozen --python 3.12
+      - name: Unit tests (no ffmpeg integration)
+        run: uv run pytest -q --ignore=tests/e2e -m "not integration and not network"
+      - name: Fake-provider smoke (real HTTP + worker, all platforms)
+        run: uv run pytest -q tests/e2e tests/api tests/pipeline/test_worker.py
+
+  integration-linux:
+    name: ffmpeg integration + env check (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          python-version: "3.12"
+      - name: Install ffmpeg and CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
+      - name: Sync dependencies
+        run: uv sync --frozen --python 3.12
+      - name: Full test suite with ffmpeg on PATH
+        run: uv run pytest -q
+        env:
+          VIDTRANS_FFMPEG: /usr/bin/ffmpeg
+          VIDTRANS_FFPROBE: /usr/bin/ffprobe
+      - name: Environment self-check via scripts/check_env.py
+        run: python3 scripts/check_env.py
+
+  frontend:
+    name: frontend (lint, test, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Unit tests
+        run: pnpm test --run
+      - name: Build
+        run: pnpm build
+
+  docker:
+    name: docker build + compose checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.7"
+      - name: Validate docker-compose.yml (single worker, loopback port)
+        run: |
+          docker compose config --quiet
+          uv run --no-project --with pyyaml python - <<'PY'
+          import pathlib
+
+          import yaml
+
+          compose = yaml.safe_load(pathlib.Path("docker-compose.yml").read_text(encoding="utf-8"))
+          services = compose["services"]
+          workers = [
+              name
+              for name, service in services.items()
+              if service.get("command") == ["vidtrans", "worker"]
+          ]
+          assert workers == ["worker"], f"expected exactly one worker service, got {workers}"
+          api = services["api"]
+          assert api["command"] == ["vidtrans", "serve", "--no-worker"], api["command"]
+          ports = [str(port) for port in api["ports"]]
+          assert len(ports) == 1 and ports[0].startswith("127.0.0.1:"), ports
+          assert api["environment"]["VIDTRANS_WEB_DIST_DIR"] == "/app/web/dist"
+          print("compose invariants OK")
+          PY
+      - name: Build image
+        run: docker build --tag vidtrans:ci .

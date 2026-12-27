@@ -1,0 +1,116 @@
+# Video Translator — optional Docker Compose deployment (docs/deployment.md).
+#
+#   cp .env.example .env   # optional: set VIDTRANS_AUTH_PASSWORD_HASH etc.
+#   docker compose up -d --build
+#
+# Exactly one worker consumes the queue: `api` runs `vidtrans serve --no-worker`
+# and `worker` runs `vidtrans worker`. The API is published on host loopback
+# only (127.0.0.1); put a reverse proxy in front for LAN/HTTPS access.
+#
+# Values in `.env` containing dollar signs (notably Argon2 password hashes)
+# must be single-quoted so Compose passes them through literally, e.g.
+# VIDTRANS_AUTH_PASSWORD_HASH='<argon2id-hash>'.
+
+name: video-translator
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vidtrans:local
+    command: ["vidtrans", "serve", "--no-worker"]
+    init: true
+    environment:
+      VIDTRANS_DATA_DIR: /data
+      VIDTRANS_DATABASE_URL: "${VIDTRANS_DATABASE_URL:-}"
+      VIDTRANS_HOST: 0.0.0.0
+      VIDTRANS_PORT: "8080"
+      VIDTRANS_WEB_DIST_DIR: /app/web/dist
+      # The container must listen on 0.0.0.0 for the host port mapping to work.
+      # The default mapping below is loopback-only; before publishing on a
+      # wider interface set VIDTRANS_AUTH_PASSWORD_HASH and set this to false.
+      VIDTRANS_ALLOW_INSECURE_BIND: "${VIDTRANS_ALLOW_INSECURE_BIND:-true}"
+      VIDTRANS_AUTH_PASSWORD_HASH: "${VIDTRANS_AUTH_PASSWORD_HASH:-}"
+      VIDTRANS_SECRET_KEY: "${VIDTRANS_SECRET_KEY:-}"
+      VIDTRANS_REQUIRE_SECRET_KEY: "${VIDTRANS_REQUIRE_SECRET_KEY:-false}"
+      VIDTRANS_TRUST_PROXY_AUTH: "${VIDTRANS_TRUST_PROXY_AUTH:-false}"
+      VIDTRANS_LOG_LEVEL: "${VIDTRANS_LOG_LEVEL:-INFO}"
+      VIDTRANS_ASS_FONT: "${VIDTRANS_ASS_FONT:-Noto Sans CJK SC}"
+      VIDTRANS_FFMPEG: "${VIDTRANS_FFMPEG:-}"
+      VIDTRANS_FFPROBE: "${VIDTRANS_FFPROBE:-}"
+      VIDTRANS_MAX_DURATION_S: "${VIDTRANS_MAX_DURATION_S:-14400}"
+      VIDTRANS_MAX_TTS_DURATION_S: "${VIDTRANS_MAX_TTS_DURATION_S:-7200}"
+      VIDTRANS_MAX_UPLOAD_BYTES: "${VIDTRANS_MAX_UPLOAD_BYTES:-21474836480}"
+      # Uvicorn only trusts X-Forwarded-* from these peers. When a reverse
+      # proxy on the host terminates HTTPS, set FORWARDED_ALLOW_IPS=* (the
+      # port is loopback-only) or the Docker bridge IP so X-Forwarded-Proto
+      # is honored and the session cookie gets the Secure flag.
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
+    ports:
+      - "127.0.0.1:${VIDTRANS_PORT:-8080}:8080"
+    volumes:
+      - vidtrans-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health', timeout=4)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    # Optional NVIDIA GPU (Linux + NVIDIA Container Toolkit). The API only
+    # needs it for /api/v1/options to report CUDA; the worker is what runs
+    # local ASR and ffmpeg. See docs/deployment.md, then uncomment:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vidtrans:local
+    command: ["vidtrans", "worker"]
+    init: true
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      VIDTRANS_DATA_DIR: /data
+      VIDTRANS_DATABASE_URL: "${VIDTRANS_DATABASE_URL:-}"
+      VIDTRANS_SECRET_KEY: "${VIDTRANS_SECRET_KEY:-}"
+      VIDTRANS_REQUIRE_SECRET_KEY: "${VIDTRANS_REQUIRE_SECRET_KEY:-false}"
+      VIDTRANS_LOG_LEVEL: "${VIDTRANS_LOG_LEVEL:-INFO}"
+      VIDTRANS_ASS_FONT: "${VIDTRANS_ASS_FONT:-Noto Sans CJK SC}"
+      VIDTRANS_FFMPEG: "${VIDTRANS_FFMPEG:-}"
+      VIDTRANS_FFPROBE: "${VIDTRANS_FFPROBE:-}"
+      VIDTRANS_MAX_DURATION_S: "${VIDTRANS_MAX_DURATION_S:-14400}"
+      VIDTRANS_MAX_TTS_DURATION_S: "${VIDTRANS_MAX_TTS_DURATION_S:-7200}"
+      VIDTRANS_MAX_UPLOAD_BYTES: "${VIDTRANS_MAX_UPLOAD_BYTES:-21474836480}"
+      VIDTRANS_WORKER_POLL_INTERVAL_S: "${VIDTRANS_WORKER_POLL_INTERVAL_S:-1.0}"
+      VIDTRANS_HEARTBEAT_INTERVAL_S: "${VIDTRANS_HEARTBEAT_INTERVAL_S:-5.0}"
+      VIDTRANS_STALE_AFTER_S: "${VIDTRANS_STALE_AFTER_S:-180}"
+    volumes:
+      - vidtrans-data:/data
+    restart: unless-stopped
+    # Optional NVIDIA GPU for CUDA local ASR and NVENC rendering. Requires the
+    # NVIDIA Container Toolkit on the host (Linux, or WSL2 with Docker Desktop).
+    # Uncomment to enable:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+volumes:
+  vidtrans-data:

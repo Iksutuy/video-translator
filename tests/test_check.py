@@ -1,0 +1,495 @@
+"""Environment check (`vidtrans check`) and `scripts/check_env.py` tests."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from vidtrans import cli
+from vidtrans.cli import collect_checks, find_installed_font
+from vidtrans.config import Settings
+
+GIB = 1024**3
+FFMPEG = "/fake/bin/ffmpeg"
+FFPROBE = "/fake/bin/ffprobe"
+ASS_FILTERS = """Filters:
+ ... ass               V->V       Render ASS subtitles onto input video using the libass library.
+ ... subtitles         V->V       Render text subtitles onto input video using the libass library.
+"""
+NO_ASS_FILTERS = """Filters:
+ ... subtitles         V->V       Render text subtitles onto input video using the libass library.
+"""
+ENCODERS = """Encoders:
+ V..... libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10
+ V....D h264_nvenc           NVIDIA NVENC H.264 encoder
+ V....D h264_videotoolbox    VideoToolbox H.264 Encoder
+"""
+CPU_ONLY_ENCODERS = """Encoders:
+ V..... libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10
+"""
+
+
+class FakeRunner:
+    """Stand-in for ``subprocess.run`` that answers ffmpeg/ffprobe probes."""
+
+    def __init__(
+        self,
+        *,
+        filters: str = ASS_FILTERS,
+        encoders: str = ENCODERS,
+        missing: bool = False,
+    ) -> None:
+        self.filters = filters
+        self.encoders = encoders
+        self.missing = missing
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(args))
+        if self.missing:
+            raise FileNotFoundError(args[0])
+        if args[1:] == ["-version"]:
+            return subprocess.CompletedProcess(args, 0, f"{Path(args[0]).name} version 6.1.1\n", "")
+        if args[1:] == ["-hide_banner", "-filters"]:
+            return subprocess.CompletedProcess(args, 0, self.filters, "")
+        if args[1:] == ["-hide_banner", "-encoders"]:
+            return subprocess.CompletedProcess(args, 0, self.encoders, "")
+        return subprocess.CompletedProcess(args, 1, "", "unexpected arguments")
+
+
+def _settings(tmp_path: Path, **overrides: Any) -> Settings:
+    values: dict[str, Any] = {
+        "data_dir": tmp_path / "data",
+        "secret_key": "test-secret",
+        "ffmpeg_bin": FFMPEG,
+        "ffprobe_bin": FFPROBE,
+        "ass_font": "Noto Sans CJK SC",
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def _font_dir(tmp_path: Path, *names: str) -> list[Path]:
+    root = tmp_path / "fonts"
+    root.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (root / name).write_bytes(b"font")
+    return [root]
+
+
+def _check_kwargs(tmp_path: Path, runner: Any, **overrides: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "runner": runner,
+        "platform": "linux",
+        "registry_entries": [],
+        "cuda_probe": lambda: False,
+        "ytdlp_probe": lambda: (True, "2026.12.12"),
+        "disk_usage_probe": lambda _path: (100 * GIB, 90 * GIB, 10 * GIB),
+        "memory_probe": lambda: (16 * GIB, 8 * GIB),
+    }
+    if "font_dirs" not in overrides:
+        values["font_dirs"] = _font_dir(tmp_path, "NotoSansCJK-Regular.ttc")
+    values.update(overrides)
+    return values
+
+
+def _by_name(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {item["name"]: item for item in report["checks"]}
+
+
+def test_collect_checks_reports_all_checks_and_passes(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    report = collect_checks(
+        settings,
+        **_check_kwargs(tmp_path, FakeRunner(), cuda_probe=lambda: True),
+    )
+
+    checks = _by_name(report)
+    assert report["ok"] is True
+    assert report["required_failures"] == []
+    assert report["warnings"] == []
+    assert set(checks) == {
+        "ffmpeg",
+        "ffprobe",
+        "libass",
+        "libx264",
+        "yt_dlp",
+        "data_dir_writable",
+        "disk",
+        "memory",
+        "font",
+        "cuda",
+        "nvenc",
+        "videotoolbox",
+    }
+    for name in (
+        "ffmpeg",
+        "ffprobe",
+        "libass",
+        "libx264",
+        "yt_dlp",
+        "data_dir_writable",
+        "disk",
+        "memory",
+        "font",
+    ):
+        assert checks[name]["ok"] is True, name
+        assert checks[name]["required"] is True, name
+    assert checks["font"]["value"]["found"] == "Noto Sans CJK SC"
+    assert checks["font"]["value"]["fallback"] is False
+    for name in ("cuda", "nvenc", "videotoolbox"):
+        assert checks[name]["required"] is False, name
+        assert checks[name]["ok"] is True, name
+    assert checks["ffmpeg"]["value"] == FFMPEG
+    assert checks["ffprobe"]["value"] == FFPROBE
+    assert checks["yt_dlp"]["value"] == "2026.12.12"
+
+
+def test_optional_gpu_checks_do_not_fail_the_run(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    report = collect_checks(
+        settings,
+        **_check_kwargs(tmp_path, FakeRunner(encoders=CPU_ONLY_ENCODERS)),
+    )
+
+    checks = _by_name(report)
+    assert report["ok"] is True
+    for name in ("cuda", "nvenc", "videotoolbox"):
+        assert checks[name]["ok"] is False, name
+        assert checks[name]["required"] is False, name
+
+
+def test_missing_ffmpeg_binaries_fail_required_checks(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    report = collect_checks(settings, **_check_kwargs(tmp_path, FakeRunner(missing=True)))
+
+    checks = _by_name(report)
+    assert report["ok"] is False
+    for name in ("ffmpeg", "ffprobe", "libass", "libx264"):
+        assert checks[name]["ok"] is False, name
+        assert name in report["required_failures"]
+    for name in ("nvenc", "videotoolbox"):
+        assert checks[name]["ok"] is False, name
+        assert checks[name]["required"] is False, name
+    assert checks["data_dir_writable"]["ok"] is True
+    assert checks["font"]["ok"] is True
+
+
+def test_missing_libass_and_x264_are_required_failures(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    runner = FakeRunner(filters=NO_ASS_FILTERS, encoders=CPU_ONLY_ENCODERS)
+    report = collect_checks(settings, **_check_kwargs(tmp_path, runner, cuda_probe=lambda: True))
+
+    checks = _by_name(report)
+    assert report["ok"] is False
+    assert checks["libass"]["ok"] is False
+    assert checks["libx264"]["ok"] is True
+    assert report["required_failures"] == ["libass"]
+
+    no_x264 = FakeRunner(
+        filters=ASS_FILTERS,
+        encoders="Encoders:\n V....D h264_nvenc           NVIDIA NVENC H.264 encoder\n",
+    )
+    report = collect_checks(settings, **_check_kwargs(tmp_path, no_x264))
+    checks = _by_name(report)
+    assert checks["libass"]["ok"] is True
+    assert checks["libx264"]["ok"] is False
+    assert "libx264" in report["required_failures"]
+
+
+def test_low_disk_and_memory_fail(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    report = collect_checks(
+        settings,
+        **_check_kwargs(
+            tmp_path,
+            FakeRunner(),
+            disk_usage_probe=lambda _path: (100 * GIB, 100 * GIB, 1024),
+            memory_probe=lambda: (4 * GIB, 1024),
+        ),
+    )
+
+    checks = _by_name(report)
+    assert report["ok"] is False
+    assert checks["disk"]["ok"] is False
+    assert checks["memory"]["ok"] is False
+    assert set(report["required_failures"]) == {"disk", "memory"}
+
+
+def test_missing_ytdlp_fails(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    report = collect_checks(
+        settings,
+        **_check_kwargs(
+            tmp_path,
+            FakeRunner(),
+            ytdlp_probe=lambda: (False, "not installed"),
+        ),
+    )
+
+    checks = _by_name(report)
+    assert report["ok"] is False
+    assert checks["yt_dlp"]["ok"] is False
+    assert report["required_failures"] == ["yt_dlp"]
+
+
+def test_font_fallback_warns_but_passes(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    report = collect_checks(
+        settings,
+        **_check_kwargs(
+            tmp_path,
+            FakeRunner(),
+            font_dirs=_font_dir(tmp_path, "wqy-zenhei.ttc"),
+        ),
+    )
+
+    checks = _by_name(report)
+    assert report["ok"] is True
+    assert checks["font"]["ok"] is True
+    assert checks["font"]["value"]["configured"] == "Noto Sans CJK SC"
+    assert checks["font"]["value"]["found"] == "WenQuanYi Zen Hei"
+    assert checks["font"]["value"]["fallback"] is True
+    assert any("falling back" in warning for warning in report["warnings"])
+
+
+def test_missing_font_fails(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    report = collect_checks(
+        settings,
+        **_check_kwargs(tmp_path, FakeRunner(), font_dirs=[]),
+    )
+
+    checks = _by_name(report)
+    assert report["ok"] is False
+    assert checks["font"]["ok"] is False
+    assert checks["font"]["value"]["found"] is None
+    assert report["required_failures"] == ["font"]
+
+
+def test_data_dir_not_writable_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _settings(tmp_path)
+
+    def _fail(self: Settings) -> None:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(Settings, "ensure_dirs", _fail)
+    report = collect_checks(settings, **_check_kwargs(tmp_path, FakeRunner()))
+
+    checks = _by_name(report)
+    assert checks["data_dir_writable"]["ok"] is False
+    assert "data_dir_writable" in report["required_failures"]
+
+
+@pytest.mark.parametrize("overall", [True, False])
+def test_run_check_prints_json_and_returns_exit_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    overall: bool,
+) -> None:
+    report = {"ok": overall, "checks": [], "required_failures": [], "warnings": []}
+    monkeypatch.setattr(cli, "collect_checks", lambda _settings: report)
+
+    code = cli._run_check(_settings(tmp_path))
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == report
+    assert code == (0 if overall else 1)
+
+
+def test_find_font_linux_noto_file(tmp_path: Path) -> None:
+    fonts = _font_dir(tmp_path, "NotoSansCJK-Regular.ttc")
+
+    match = find_installed_font(
+        "Noto Sans CJK SC", platform="linux", font_dirs=fonts, registry_entries=[]
+    )
+
+    assert match is not None
+    assert match.family == "Noto Sans CJK SC"
+    assert match.path.endswith("NotoSansCJK-Regular.ttc")
+
+
+def test_find_font_linux_nested_directory(tmp_path: Path) -> None:
+    nested = tmp_path / "fonts" / "opentype" / "noto"
+    nested.mkdir(parents=True)
+    (nested / "NotoSansCJK-Regular.ttc").write_bytes(b"font")
+
+    match = find_installed_font(
+        "Noto Sans CJK SC",
+        platform="linux",
+        font_dirs=[tmp_path / "fonts"],
+        registry_entries=[],
+    )
+
+    assert match is not None
+    assert match.family == "Noto Sans CJK SC"
+
+
+def test_find_font_linux_fallback_wqy(tmp_path: Path) -> None:
+    fonts = _font_dir(tmp_path, "wqy-zenhei.ttc")
+
+    match = find_installed_font(
+        "Noto Sans CJK SC", platform="linux", font_dirs=fonts, registry_entries=[]
+    )
+
+    assert match is not None
+    assert match.family == "WenQuanYi Zen Hei"
+
+
+def test_find_font_windows_registry(tmp_path: Path) -> None:
+    match = find_installed_font(
+        "Microsoft YaHei",
+        platform="win32",
+        font_dirs=[],
+        registry_entries=[("Microsoft YaHei & Microsoft YaHei UI (TrueType)", "msyh.ttc")],
+    )
+
+    assert match is not None
+    assert match.family == "Microsoft YaHei"
+    assert match.path == "msyh.ttc"
+
+
+def test_find_font_windows_font_directory(tmp_path: Path) -> None:
+    fonts = _font_dir(tmp_path, "msyh.ttc")
+
+    match = find_installed_font(
+        "Microsoft YaHei", platform="win32", font_dirs=fonts, registry_entries=[]
+    )
+
+    assert match is not None
+    assert match.family == "Microsoft YaHei"
+    assert match.path.endswith("msyh.ttc")
+
+
+def test_find_font_macos_pingfang(tmp_path: Path) -> None:
+    fonts = _font_dir(tmp_path, "PingFang.ttc")
+
+    match = find_installed_font(
+        "PingFang SC", platform="darwin", font_dirs=fonts, registry_entries=[]
+    )
+
+    assert match is not None
+    assert match.family == "PingFang SC"
+
+
+def test_find_font_respects_configured_override(tmp_path: Path) -> None:
+    fonts = _font_dir(tmp_path, "SourceHanSansSC-Regular.otf")
+
+    match = find_installed_font(
+        "Source Han Sans SC", platform="linux", font_dirs=fonts, registry_entries=[]
+    )
+
+    assert match is not None
+    assert match.family == "Source Han Sans SC"
+
+
+def test_find_font_returns_none_when_absent(tmp_path: Path) -> None:
+    fonts = _font_dir(tmp_path, "DejaVuSans.ttf")
+
+    match = find_installed_font(
+        "Noto Sans CJK SC", platform="linux", font_dirs=fonts, registry_entries=[]
+    )
+
+    assert match is None
+
+
+def test_default_probes_report_local_environment(tmp_path: Path) -> None:
+    assert cli._memory_probe()[0] > 0
+    usage = cli._disk_usage_probe(tmp_path)
+    assert usage[0] > 0 and usage[2] > 0
+    installed, version = cli._ytdlp_probe()
+    assert installed is True
+    assert version
+
+
+@pytest.fixture(scope="module")
+def check_env() -> ModuleType:
+    path = Path(__file__).resolve().parents[1] / "scripts" / "check_env.py"
+    spec = importlib.util.spec_from_file_location("check_env_script", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_check_env_uses_uv_when_available(
+    check_env: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def _run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(
+        check_env.shutil, "which", lambda name: "/usr/local/bin/uv" if name == "uv" else None
+    )
+    monkeypatch.setattr(check_env.subprocess, "run", _run)
+
+    assert check_env.main() == 0
+    command, kwargs = calls[0]
+    assert command == ["/usr/local/bin/uv", "run", "vidtrans", "check"]
+    assert Path(kwargs["cwd"]) == check_env.ROOT
+    assert capsys.readouterr().err == ""
+
+
+def test_check_env_falls_back_to_python_without_uv(
+    check_env: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def _run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(check_env.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(check_env, "_fallback_python", lambda: sys.executable)
+    monkeypatch.setattr(check_env.subprocess, "run", _run)
+
+    assert check_env.main() == 0
+    command, kwargs = calls[0]
+    assert command == [sys.executable, "-m", "vidtrans.cli", "check"]
+    env = kwargs["env"]
+    assert str(check_env.ROOT / "src") in env["PYTHONPATH"].split(check_env.os.pathsep)
+    assert "uv" in capsys.readouterr().err
+
+
+def test_check_env_propagates_exit_code(
+    check_env: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(check_env.shutil, "which", lambda _name: "/usr/bin/uv")
+    monkeypatch.setattr(
+        check_env.subprocess,
+        "run",
+        lambda command, **_kwargs: subprocess.CompletedProcess(command, 3),
+    )
+
+    assert check_env.main() == 3
+
+
+def test_check_env_handles_launch_failure(
+    check_env: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(check_env.shutil, "which", lambda _name: "/usr/bin/uv")
+
+    def _fail(_command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError("uv")
+
+    monkeypatch.setattr(check_env.subprocess, "run", _fail)
+
+    assert check_env.main() == 127
+    assert "failed to launch" in capsys.readouterr().err
