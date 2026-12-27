@@ -1,6 +1,6 @@
 # 发布流程（Release Process）
 
-> 仓库：https://github.com/Iksutuy/video-translator；`v0.2.0` 发布结果见 https://github.com/Iksutuy/video-translator/releases 。发布工作流在 GitHub Actions 运行；签名、标签/分支保护和 `release` 审批等可选设置见文末「GitHub 仓库设置」。
+> 仓库：https://github.com/Iksutuy/video-translator；`v0.2.0` 已通过 [Release run](https://github.com/Iksutuy/video-translator/actions/runs/52099437964) 发布：[https://github.com/Iksutuy/video-translator/releases/tag/v0.2.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.2.0)。发布工作流在 GitHub Actions 运行；签名、标签/分支保护和 `release` 审批等可选设置见文末「GitHub 仓库设置」。
 >
 > 相关文档：[桌面版与统一发布](desktop.md)、[发布说明 0.2.0](releases/v0.2.0.md)、[第三方许可](../THIRD_PARTY_NOTICES.md)。
 
