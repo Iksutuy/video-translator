@@ -1,0 +1,37 @@
+# Local-only project notes (not tracked)
+docs/local/
+
+# Runtime data and models
+data/
+models/
+
+# Secrets and environment
+.env
+.env.*
+!.env.example
+*.key
+cookies*.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Node
+node_modules/
+web/dist/
+web/.vite/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Logs
+*.log
