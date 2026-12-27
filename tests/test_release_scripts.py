@@ -431,6 +431,7 @@ def test_bundle_rejects_backend_version_mismatch(
     assert exit_code == 1
     assert "expected '9.9.9'" in capsys.readouterr().err
 
+@pytest.mark.skipif(os.name == "nt", reason="fake backend script uses a POSIX shebang")
 def test_bundle_fails_when_backend_check_is_not_ok(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
