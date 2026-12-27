@@ -100,7 +100,12 @@ def options_response(app) -> dict[str, Any]:
     tts_cloud = service.get_provider("tts_cloud")
     upload = service.get_provider("upload")
     cloud_asr = bool(asr_cloud.get("api_key") and asr_cloud.get("model") and asr_cloud.get("base_url"))
-    cloud_tts = bool(tts_cloud.get("api_key") and tts_cloud.get("model") and tts_cloud.get("base_url"))
+    cloud_tts = bool(
+        tts_cloud.get("api_key")
+        and tts_cloud.get("model")
+        and tts_cloud.get("base_url")
+        and (tts_cloud.get("voice") or tts_cloud.get("default_voice"))
+    )
     llm_ok = bool(llm.get("api_key") and llm.get("model") and llm.get("base_url"))
     s3 = upload.get("s3") or {}
     webdav = upload.get("webdav") or {}
@@ -241,7 +246,9 @@ def probe_video(app, url: str) -> VideoInfo:
         "uploader": info.uploader,
     }
     with lock:
-        cache[url] = (now + _PARSE_TTL_S, payload)
+        expires = now + _PARSE_TTL_S
+        cache[url] = (expires, payload)
+        cache[ref.canonical_url] = (expires, payload)
     return info
 
 

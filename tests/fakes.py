@@ -103,7 +103,7 @@ class FakeBackend:
         output_path.write_bytes(b"fake-audio")
         return output_path
 
-    def transcribe(self, audio_path, language, requested, on_progress, is_cancelled):
+    def transcribe(self, audio_path, language, requested, on_progress, is_cancelled, model=None):
         from vidtrans.domain.transcript import Segment, Word
         from vidtrans.services.asr_service import TranscriptionResult
 

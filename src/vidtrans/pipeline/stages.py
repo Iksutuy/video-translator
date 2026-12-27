@@ -114,6 +114,8 @@ def stage_download(ctx: PipelineContext, backend: PipelineBackend) -> StageResul
     with _cookie_file(ctx, ctx.task.platform) as cookie_path:
         info = backend.probe(ctx.task.source_url, cookie_path)
         choice = choose_caption(info, ctx.options.source_language, ctx.options.subtitle_source)
+        if ctx.options.subtitle_source == "captions" and choice is None:
+            raise ValidationError("没有找到可用的平台字幕，请改用自动 ASR")
         ctx.log.info(f"选择字幕: {choice.kind if choice else '无'} {choice.language if choice else ''}")
         result = backend.download(
             ctx.task.source_url,
@@ -210,6 +212,7 @@ def stage_source(ctx: PipelineContext, backend: PipelineBackend, manifest: Artif
             ctx.options.asr_provider,
             lambda value: ctx.progress(StageName.SOURCE, 0.10 + 0.90 * value, "语音识别"),
             ctx.is_cancelled,
+            model=ctx.options.asr_model,
         )
         for warning in asr_result.warnings:
             ctx.log.warning(warning)

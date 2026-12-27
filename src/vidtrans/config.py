@@ -7,12 +7,12 @@ this module only holds process-level configuration from environment variables.
 from __future__ import annotations
 
 import os
-import secrets
 import shutil
 import sys
 from pathlib import Path
 from typing import Any, Literal
 
+from cryptography.fernet import Fernet
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
@@ -32,7 +32,7 @@ def _write_secret_file(path: Path) -> str:
     """Create a 0600 secret file and return its content."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    value = secrets.token_urlsafe(48)
+    value = Fernet.generate_key().decode("ascii")
     try:
         fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     max_tts_duration_s: int = Field(default=7200, ge=60)
     ffmpeg_bin: str | None = None
     ffprobe_bin: str | None = None
+    # Design-doc env names (`VIDTRANS_FFMPEG` / `VIDTRANS_FFPROBE`); `_BIN`
+    # remains accepted as an alias from earlier scaffolding.
+    ffmpeg: str | None = None
+    ffprobe: str | None = None
     ass_font: str | None = None
     worker_poll_interval_s: float = Field(default=1.0, gt=0)
     heartbeat_interval_s: float = Field(default=5.0, gt=0)
@@ -177,11 +181,11 @@ class Settings(BaseSettings):
 
     @property
     def ffmpeg_path(self) -> str | None:
-        return self.resolve_binary("ffmpeg", self.ffmpeg_bin)
+        return self.resolve_binary("ffmpeg", self.ffmpeg_bin or self.ffmpeg)
 
     @property
     def ffprobe_path(self) -> str | None:
-        return self.resolve_binary("ffprobe", self.ffprobe_bin)
+        return self.resolve_binary("ffprobe", self.ffprobe_bin or self.ffprobe)
 
     @property
     def font_name(self) -> str:

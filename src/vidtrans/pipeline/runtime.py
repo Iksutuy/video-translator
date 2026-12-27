@@ -110,9 +110,10 @@ class RuntimeBackend:
         requested: str,
         on_progress: Callable[[float], None],
         is_cancelled: Callable[[], bool],
+        model: str | None = None,
     ) -> TranscriptionResult:
         return self._asr.transcribe(
-            audio_path, language, requested, on_progress, is_cancelled
+            audio_path, language, requested, on_progress, is_cancelled, model=model
         )
 
     def translate(
@@ -125,7 +126,13 @@ class RuntimeBackend:
 
     def has_tts(self) -> bool:
         config = self.settings_service.get_provider("tts_cloud")
-        return bool(config.get("api_key") and config.get("model") and config.get("base_url"))
+        voice = config.get("voice") or config.get("default_voice")
+        return bool(
+            config.get("api_key")
+            and config.get("model")
+            and config.get("base_url")
+            and voice
+        )
 
     def synthesize_dub(
         self,

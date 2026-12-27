@@ -70,6 +70,7 @@ class PipelineBackend(Protocol):
         requested: str,
         on_progress: Callable[[float], None],
         is_cancelled: Callable[[], bool],
+        model: str | None = None,
     ) -> TranscriptionResult: ...
     def translate(
         self,

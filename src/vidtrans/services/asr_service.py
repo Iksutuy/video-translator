@@ -82,7 +82,7 @@ class AsrService:
             cuda_available=bool(self._cuda_detector()),
         )
 
-    def build_provider(self, mode: AsrMode) -> AsrProvider:
+    def build_provider(self, mode: AsrMode, model_override: str | None = None) -> AsrProvider:
         if self._provider_factory is not None:
             return self._provider_factory(mode)
         if mode == "cloud":
@@ -99,11 +99,11 @@ class AsrService:
                 client = OpenAI(api_key=config["api_key"], base_url=config["base_url"])
             return OpenAiCompatibleAsrProvider(
                 client=client,
-                model=str(config["model"]),
+                model=str(model_override or config["model"]),
                 ffmpeg_path=self._settings.ffmpeg_path,
             )
         local = self._settings_service.get_provider("local_asr")
-        model_name = str(local.get("model") or "small")
+        model_name = str(model_override or local.get("model") or "small")
         device = "cuda" if mode == "local_gpu" else "cpu"
         compute_type = str(local.get("compute_type") or "auto")
         return FasterWhisperProvider(
@@ -121,9 +121,10 @@ class AsrService:
         requested: str,
         on_progress: Callable[[float], None],
         is_cancelled: Callable[[], bool],
+        model: str | None = None,
     ) -> TranscriptionResult:
         mode = self.resolve_mode(requested)
-        provider = self.build_provider(mode)
+        provider = self.build_provider(mode, model)
         segments = provider.transcribe(audio_path, language, on_progress, is_cancelled)
         return TranscriptionResult(
             segments=segments, mode=mode, warnings=list(getattr(provider, "warnings", []))

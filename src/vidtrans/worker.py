@@ -173,7 +173,7 @@ def maybe_start_embedded_worker(app: Any, settings: Settings) -> None:
         stop_event.set()
         thread.join(timeout=5)
 
-    app.add_event_handler("shutdown", _shutdown)
+    app.router.on_shutdown.append(_shutdown)
 
 
 def run_worker_forever(settings: Settings) -> None:

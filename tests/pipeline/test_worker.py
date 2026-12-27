@@ -74,3 +74,22 @@ def test_worker_stops_polling(session_factory, settings) -> None:
     stop.set()
     thread.join(timeout=2)
     assert not thread.is_alive()
+
+
+def test_embedded_worker_stops_on_app_shutdown(session_factory, settings) -> None:
+    from fastapi.testclient import TestClient
+
+    from vidtrans.api.app import create_app
+    from vidtrans.worker import maybe_start_embedded_worker
+
+    app = create_app(settings, providers=FakeBackend())
+    maybe_start_embedded_worker(app, settings)
+    stop = app.state.worker_stop
+    thread = app.state.worker_thread
+    assert thread.is_alive()
+    with TestClient(app) as client:
+        assert client.get("/api/v1/health").status_code == 200
+        assert not stop.is_set()
+    assert stop.is_set()
+    thread.join(timeout=3)
+    assert not thread.is_alive()

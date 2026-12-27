@@ -183,3 +183,20 @@ def test_task_events_for_terminal_task(settings: Settings) -> None:
         body = "".join(response.iter_text())
     assert "event: update" in body
     assert '"status": "cancelled"' in body
+
+
+def test_spa_static_fallback(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<div id=\"root\">app</div>", encoding="utf-8")
+    (dist / "assets" / "app.js").write_text("console.log('ok')", encoding="utf-8")
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        secret_key=Fernet.generate_key().decode(),
+        web_dist_dir=dist,
+    )
+    client = make_client(settings)
+    assert client.get("/").text == '<div id="root">app</div>'
+    assert client.get("/history").text == '<div id="root">app</div>'
+    assert client.get("/assets/app.js").text == "console.log('ok')"
+    assert client.get("/api/v1/does-not-exist").status_code == 404

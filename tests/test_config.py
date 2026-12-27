@@ -19,9 +19,13 @@ def test_defaults_and_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
 
 
 def test_secret_key_auto_generated_file(tmp_path: Path) -> None:
+    from cryptography.fernet import Fernet
+
     settings = Settings(data_dir=tmp_path / "data")
     key = settings.resolve_secret_key()
     assert key
+    # The auto-generated key must be a valid Fernet key (used by SecretStore).
+    Fernet(key.encode("ascii"))
     key_file = settings.data_path / "secret.key"
     assert key_file.exists()
     assert key_file.read_text(encoding="utf-8").strip() == key

@@ -100,6 +100,14 @@ def create_app(
     async def handle_vidtrans_error(_request: Request, exc: VidtransError) -> JSONResponse:
         return JSONResponse(status_code=_status_for(exc), content=exc.to_dict())
 
+    @app.exception_handler(HTTPException)
+    async def handle_http_error(_request: Request, exc: HTTPException) -> JSONResponse:
+        if isinstance(exc.detail, dict):
+            content = exc.detail
+        else:
+            content = {"code": "http_error", "message": str(exc.detail)}
+        return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
+
     _mount_frontend(app, settings)
     return app
 
