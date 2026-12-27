@@ -81,7 +81,9 @@ describe("2-click translation flow", () => {
 
     // Client-side navigation to the task detail route.
     expect(await screen.findByRole("heading", { name: parsed.title ?? "" })).toBeInTheDocument();
-    expect(EventSource.instances).toHaveLength(1);
+    // The detail effect opens the EventSource after the route renders; wait
+    // for that effect instead of assuming it finished in the same tick.
+    await waitFor(() => expect(EventSource.instances).toHaveLength(1));
     expect(EventSource.instances[0]?.url).toBe("/api/v1/tasks/flow-1/events");
 
     // Live progress arrives over SSE.

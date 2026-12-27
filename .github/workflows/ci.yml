@@ -56,19 +56,24 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
           python-version: "3.12"
-      - name: Install ffmpeg and CJK fonts
+      - name: Install CJK fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Fetch static ffmpeg/ffprobe with libass
+        run: python3 scripts/fetch_ffmpeg.py --platform linux --dest "$RUNNER_TEMP/ffmpeg" --force
       - name: Sync dependencies
         run: uv sync --frozen --python 3.12
-      - name: Full test suite with ffmpeg on PATH
+      - name: Full test suite with static ffmpeg on PATH
         run: uv run pytest -q
         env:
-          VIDTRANS_FFMPEG: /usr/bin/ffmpeg
-          VIDTRANS_FFPROBE: /usr/bin/ffprobe
+          VIDTRANS_FFMPEG: ${{ runner.temp }}/ffmpeg/ffmpeg
+          VIDTRANS_FFPROBE: ${{ runner.temp }}/ffmpeg/ffprobe
       - name: Environment self-check via scripts/check_env.py
         run: python3 scripts/check_env.py
+        env:
+          VIDTRANS_FFMPEG: ${{ runner.temp }}/ffmpeg/ffmpeg
+          VIDTRANS_FFPROBE: ${{ runner.temp }}/ffmpeg/ffprobe
 
   frontend:
     name: frontend (lint, test, build)

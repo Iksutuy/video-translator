@@ -16,7 +16,11 @@ def migration_config(settings: Settings) -> Config:
     script_dir = Path(__file__).resolve().parent / "migrations"
     config = Config()
     config.set_main_option("script_location", str(script_dir))
-    config.set_main_option("sqlalchemy.url", settings.sqlalchemy_url)
+    # Alembic stores options in a ConfigParser, which treats "%" as
+    # interpolation syntax. SQLAlchemy percent-encodes Windows paths
+    # ("C%3A%5C..."), so escape "%" for ConfigParser; get_main_option()
+    # returns the original URL.
+    config.set_main_option("sqlalchemy.url", settings.sqlalchemy_url.replace("%", "%%"))
     return config
 
 
