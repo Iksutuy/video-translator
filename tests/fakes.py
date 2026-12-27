@@ -55,6 +55,9 @@ class FakeBackend:
     def _record(self, name: str) -> None:
         self.calls.append(name)
 
+    def check_ready(self) -> None:
+        return None
+
     def probe(self, url, cookie_path):
         from vidtrans.domain.models import VideoInfo
 

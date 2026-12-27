@@ -127,7 +127,7 @@ uv run vidtrans check
 - fake provider 冒烟：`tests/e2e/test_smoke.py`（真实 HTTP + worker；不依赖 ffmpeg / 网络 / 外部服务）。
 - ffmpeg 集成测试标记为 `integration`，需要 PATH 中存在 ffmpeg / ffprobe；无 ffmpeg 环境自动 skip。
 - 本环境无真实 API Key、YouTube / Bilibili Cookie、NVIDIA / Apple 硬件，Phase 0 项目见 [docs/spikes.md](docs/spikes.md) 与部署指南，均标记为未验证。
-- 本环境已完成的验证（2026-12-27）：后端 `444 passed`（含静态 ffmpeg 7.0.2 的硬/软字幕与配音轨集成、真实 HTTP fake-provider e2e）、`ruff` / `mypy src`（80 files）通过；前端 `pnpm lint`、`pnpm test --run`（178 tests）、`pnpm build` 通过；`vidtrans check` 退出码 0（font 回退警告）；`vidtrans serve` 原生启动后 `/api/v1/health`、`/api/v1/options`、SPA `/` 与 `/history` 均经 curl 验证；`scripts/generate_ui_tokens.py --check` 通过。
+- 本环境已完成的验证（2026-12-27）：后端 `445 passed`（含静态 ffmpeg 7.0.2 的硬/软字幕与配音轨集成、真实 HTTP fake-provider e2e）、`ruff` / `mypy src`（80 files）通过；前端 `pnpm lint`、`pnpm test --run`（178 tests）、`pnpm build` 通过；`vidtrans check` 退出码 0（font 回退警告）；`vidtrans serve` 原生启动后 `/api/v1/health`、`/api/v1/options`、SPA `/` 与 `/history` 均经 curl 验证；`scripts/generate_ui_tokens.py --check` 通过。
 - 未验证：Docker 镜像构建与 `docker compose up`（本环境无 Docker daemon）、GitHub Actions 云端运行、真实浏览器视觉截图（390/1024/1440 与 light/dark）、真实云 Key / Cookie / GPU / NVENC / VideoToolbox / S3 / WebDAV。上述项目需在具备条件的环境补验收。
 
 ## 更新说明 / Release Notes

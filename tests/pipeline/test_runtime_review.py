@@ -36,6 +36,9 @@ def test_synthesize_dub_mix_passes_no_original_audio_for_silent_video(
 ) -> None:
     import vidtrans.pipeline.runtime as runtime_module
 
+    # synthesize_dub only needs ffmpeg to be configured; the assembly itself
+    # is faked below, so this test must not depend on a PATH install.
+    settings.ffmpeg_bin = "/fake/bin/ffmpeg"
     captured: dict[str, object] = {}
 
     class FakeTtsService:
@@ -118,3 +121,14 @@ def test_synthesize_dub_mix_passes_no_original_audio_for_silent_video(
         lambda: False,
     )
     assert captured["original_audio"] == original
+
+
+def test_runtime_check_ready_rejects_missing_media_tools(settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vidtrans.domain.errors import ConfigError
+    from vidtrans.pipeline.runtime import RuntimeBackend
+
+    settings.ffmpeg_bin = "/definitely/missing/ffmpeg"
+    settings.ffprobe_bin = "/definitely/missing/ffprobe"
+    backend = RuntimeBackend(settings, _TtsSettingsService(), None)
+    with pytest.raises(ConfigError, match="ffmpeg"):
+        backend.check_ready()

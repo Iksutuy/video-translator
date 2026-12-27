@@ -48,6 +48,7 @@ class PipelineContext:
 class PipelineBackend(Protocol):
     """High-level provider facade used by the orchestrator (fakeable in tests)."""
 
+    def check_ready(self) -> None: ...
     def probe(self, url: str, cookie_path: Path | None) -> VideoInfo: ...
     def download(
         self,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -70,6 +71,21 @@ class RuntimeBackend:
             cache=cache,
             client_factory=client_factory,
         )
+
+    def check_ready(self) -> None:
+        """Fail fast in prepare when required media tools are missing."""
+
+        missing: list[str] = []
+        for name, value in (
+            ("ffmpeg", self.settings.ffmpeg_path),
+            ("ffprobe", self.settings.ffprobe_path),
+        ):
+            if not value or (not Path(value).is_file() and shutil.which(value) is None):
+                missing.append(name)
+        if missing:
+            raise ConfigError(
+                "找不到 " + "/".join(missing) + "，请安装或设置 VIDTRANS_FFMPEG / VIDTRANS_FFPROBE"
+            )
 
     def probe(self, url: str, cookie_path: Path | None) -> VideoInfo:
         return self.downloader.probe(url, cookie_path)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -12,7 +13,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vidtrans.domain.errors import DownloadError, TtsError, UploadError, ValidationError
+from vidtrans.domain.errors import (
+    ConfigError,
+    DownloadError,
+    TtsError,
+    UploadError,
+    ValidationError,
+)
 from vidtrans.domain.filenames import sanitize_filename
 from vidtrans.domain.languages import asr_language_code
 from vidtrans.domain.models import StageName
@@ -31,6 +38,9 @@ class StageResult:
 
     files: dict[str, str] = field(default_factory=dict)
     meta: dict[str, Any] = field(default_factory=dict)
+
+
+_MIN_FREE_DISK_BYTES = 512 * 1024 * 1024
 
 
 def _write_json(path: Path, data: Any) -> None:
@@ -90,6 +100,17 @@ def stage_prepare(ctx: PipelineContext, backend: PipelineBackend) -> StageResult
     """Validate resources and provider configuration."""
 
     ctx.workdir.mkdir(parents=True, exist_ok=True)
+    backend.check_ready()
+    if ctx.task.duration_s and ctx.task.duration_s > ctx.settings.max_duration_s:
+        raise ValidationError(
+            f"视频超过最大时长限制（{ctx.settings.max_duration_s // 60} 分钟）"
+        )
+    try:
+        free_bytes = shutil.disk_usage(ctx.settings.data_path).free
+    except OSError as exc:
+        raise ConfigError("无法检查数据目录磁盘空间", detail=str(exc)) from exc
+    if free_bytes < _MIN_FREE_DISK_BYTES:
+        raise ConfigError("数据目录磁盘剩余空间不足 512 MB，请清理后重试")
     info = {
         "dubbing_mode": ctx.options.dubbing_mode,
         "max_tts_duration_s": ctx.settings.max_tts_duration_s,
