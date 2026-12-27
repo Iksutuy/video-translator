@@ -13,17 +13,19 @@ from vidtrans.pipeline import stages
 from vidtrans.pipeline.artifacts import ArtifactManifest
 from vidtrans.pipeline.context import DBTaskCancelCheck, PipelineBackend, PipelineContext
 
+_STAGE_HANDLERS: dict[StageName, Callable[..., stages.StageResult]] = {
+    StageName.PREPARE: stages.stage_prepare,
+    StageName.DOWNLOAD: stages.stage_download,
+    StageName.SOURCE: stages.stage_source,
+    StageName.TRANSLATE: stages.stage_translate,
+    StageName.TTS: stages.stage_tts,
+    StageName.RENDER: stages.stage_render,
+    StageName.UPLOAD: stages.stage_upload,
+}
+
 
 def _stage_handler(stage: StageName) -> Callable[..., stages.StageResult]:
-    return {
-        StageName.PREPARE: stages.stage_prepare,
-        StageName.DOWNLOAD: stages.stage_download,
-        StageName.SOURCE: stages.stage_source,
-        StageName.TRANSLATE: stages.stage_translate,
-        StageName.TTS: stages.stage_tts,
-        StageName.RENDER: stages.stage_render,
-        StageName.UPLOAD: stages.stage_upload,
-    }[stage]
+    return _STAGE_HANDLERS[stage]
 
 
 def run_task(

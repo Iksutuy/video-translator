@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from vidtrans.config import Settings
-from vidtrans.domain.models import DownloadResult, TaskRecord, VideoInfo
+from vidtrans.domain.models import DownloadResult, StageName, TaskRecord, VideoInfo
 from vidtrans.domain.options import TaskOptions
 from vidtrans.domain.transcript import Cue
 from vidtrans.logging import TaskLogger
@@ -31,7 +31,7 @@ class PipelineContext:
     settings: Settings
     log: TaskLogger
     is_cancelled: Callable[[], bool]
-    progress: Callable[[str, float, str], None]
+    progress: Callable[[StageName, float, str], None]
     repository: Any | None = None
     settings_service: Any | None = None
     extra: dict[str, Any] = field(default_factory=dict)

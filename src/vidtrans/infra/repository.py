@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from vidtrans.domain.errors import NotFoundError
@@ -172,6 +172,38 @@ class TaskRepository:
                 stmt = stmt.where(TaskRow.status == status)
             stmt = stmt.limit(max(1, min(limit, 200))).offset(max(0, offset))
             return [_task_record(row) for row in session.scalars(stmt)]
+
+    def count_tasks(self, *, status: str | None = None) -> int:
+        """Count tasks, optionally filtered by status."""
+
+        with self._session_factory() as session:
+            stmt = select(func.count()).select_from(TaskRow)
+            if status:
+                stmt = stmt.where(TaskRow.status == status)
+            return int(session.scalar(stmt) or 0)
+
+    def update_task_metadata(
+        self,
+        task_id: str,
+        *,
+        title: str | None = None,
+        duration_s: float | None = None,
+        thumbnail_path: str | None = None,
+    ) -> TaskRecord:
+        """Fill display metadata discovered during probing/downloading."""
+
+        with self._session_factory() as session, session.begin():
+            row = session.get(TaskRow, task_id)
+            if row is None:
+                raise NotFoundError(f"task not found: {task_id}")
+            if title:
+                row.title = title
+            if duration_s is not None:
+                row.duration_s = duration_s
+            if thumbnail_path:
+                row.thumbnail_path = thumbnail_path
+            session.flush()
+            return _task_record(row)
 
     def get_stages(self, task_id: str) -> list[StageRecord]:
         with self._session_factory() as session:

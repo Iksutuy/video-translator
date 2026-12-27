@@ -2,28 +2,75 @@
 
 from __future__ import annotations
 
+import threading
+from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from vidtrans import __version__
+from vidtrans.api.routers import media, system, tasks
+from vidtrans.api.routers import settings as settings_router
 from vidtrans.config import Settings, load_settings
+from vidtrans.domain.errors import (
+    AsrError,
+    AuthError,
+    ConfigError,
+    DownloadError,
+    NotFoundError,
+    ValidationError,
+    VidtransError,
+)
+from vidtrans.infra.db import engine_from_settings, make_session_factory
+from vidtrans.infra.migrate import run_migrations
+from vidtrans.infra.queue import TaskQueue
+from vidtrans.infra.repository import CacheRepository, SettingsRepository, TaskRepository
+from vidtrans.infra.secrets import SecretStore
 from vidtrans.logging import configure_logging
+from vidtrans.pipeline.runtime import RuntimeBackend
+from vidtrans.services.settings_service import SettingsService
+
+
+def _status_for(exc: VidtransError) -> int:
+    if isinstance(exc, NotFoundError):
+        return 404
+    if isinstance(exc, AuthError):
+        return 401
+    if isinstance(exc, (ValidationError, ConfigError, AsrError)):
+        return 400
+    if isinstance(exc, DownloadError):
+        return 502
+    return 500
 
 
 def create_app(
     settings: Settings | None = None,
     providers: Any | None = None,
+    client_factory: Any | None = None,
 ) -> FastAPI:
     """Create the application.
 
-    ``providers`` is an optional dependency-injected container used by tests
-    and smoke runs; production uses the default real providers.
+    ``providers`` is an optional dependency-injected backend used by tests and
+    smoke runs; production uses the real provider container.
     """
 
     settings = settings or load_settings()
     settings.ensure_dirs()
     configure_logging(settings.log_level)
+    run_migrations(settings)
+    engine = engine_from_settings(settings)
+    session_factory = make_session_factory(engine)
+    repository = TaskRepository(session_factory)
+    queue = TaskQueue(repository, stale_after_s=settings.stale_after_s)
+    secret_store = SecretStore.from_settings(settings)
+    settings_repository = SettingsRepository(session_factory, secret_store)
+    settings_service = SettingsService(settings_repository, settings)
+    cache = CacheRepository(session_factory)
+    backend = providers if providers is not None else RuntimeBackend(
+        settings, settings_service, cache, client_factory=client_factory
+    )
 
     app = FastAPI(
         title="Video Translator",
@@ -32,12 +79,60 @@ def create_app(
         openapi_url="/api/openapi.json",
     )
     app.state.settings = settings
+    app.state.engine = engine
+    app.state.session_factory = session_factory
+    app.state.repository = repository
+    app.state.queue = queue
+    app.state.settings_service = settings_service
+    app.state.cache = cache
+    app.state.backend = backend
     app.state.providers = providers
+    app.state.client_factory = client_factory
+    app.state.parse_cache = {}
+    app.state.parse_lock = threading.Lock()
 
-    @app.get("/api/v1/health")
-    def health() -> dict[str, object]:
-        """Liveness endpoint used by Docker and CI smoke tests."""
+    app.include_router(system.router)
+    app.include_router(tasks.router)
+    app.include_router(settings_router.router)
+    app.include_router(media.router)
 
-        return {"status": "ok", "version": __version__}
+    @app.exception_handler(VidtransError)
+    async def handle_vidtrans_error(_request: Request, exc: VidtransError) -> JSONResponse:
+        return JSONResponse(status_code=_status_for(exc), content=exc.to_dict())
 
+    _mount_frontend(app, settings)
     return app
+
+
+def _frontend_dist(settings: Settings) -> Path | None:
+    candidates: list[Path] = []
+    if settings.web_dist_dir:
+        candidates.append(Path(settings.web_dist_dir))
+    candidates.append(Path(__file__).resolve().parents[3] / "web" / "dist")
+    for candidate in candidates:
+        if (candidate / "index.html").is_file():
+            return candidate.resolve()
+    return None
+
+
+def _mount_frontend(app: FastAPI, settings: Settings) -> None:
+    """Serve the built SPA and fall back to index.html for client routes."""
+
+    dist = _frontend_dist(settings)
+    if dist is None:
+        @app.get("/", include_in_schema=False)
+        def missing_frontend() -> dict[str, str]:
+            return {"message": "前端尚未构建；请在 web/ 运行 pnpm install && pnpm build"}
+        return
+    assets = dist / "assets"
+    if assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa_fallback(full_path: str) -> FileResponse:
+        if full_path.startswith("api"):
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "接口不存在"})
+        candidate = (dist / full_path).resolve()
+        if full_path and candidate.is_file() and candidate.is_relative_to(dist):
+            return FileResponse(candidate)
+        return FileResponse(dist / "index.html")

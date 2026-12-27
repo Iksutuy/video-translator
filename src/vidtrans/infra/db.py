@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, event
-from sqlalchemy.engine import URL
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from vidtrans.config import Settings
@@ -52,7 +52,7 @@ def sqlite_path_from_url(url: str) -> Path | None:
 
     if not url.startswith("sqlite"):
         return None
-    parsed = URL.make_url(url)
+    parsed = make_url(url)
     if parsed.database and parsed.database != ":memory:":
         return Path(parsed.database)
     return None

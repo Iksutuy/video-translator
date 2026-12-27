@@ -259,16 +259,16 @@ def render_hard(
         from vidtrans.config import Settings
 
         # probe_media needs a Settings object only for ffprobe lookup.
-        settings = Settings(data_dir=workdir, ffprobe_bin=ffprobe_path)
-        info = probe_media(input_path, settings, runner=runner)
+        probe_settings = Settings(data_dir=workdir, ffprobe_bin=ffprobe_path)
+        info = probe_media(input_path, probe_settings, runner=runner)
         width, height, duration_ms, has_audio = info.width, info.height, info.duration_ms, info.has_audio
     else:
         from vidtrans.config import Settings
 
-        settings = Settings(data_dir=workdir, ffprobe_bin=ffprobe_path) if ffprobe_path else None
-        if settings is None:
+        if not ffprobe_path:
             raise RenderError("缺少 ffprobe，无法读取视频时长")
-        info = probe_media(input_path, settings, runner=runner)
+        duration_settings = Settings(data_dir=workdir, ffprobe_bin=ffprobe_path)
+        info = probe_media(input_path, duration_settings, runner=runner)
         duration_ms = info.duration_ms
     if not width or not height:
         raise RenderError("无法读取视频尺寸")

@@ -144,6 +144,13 @@ def stage_download(ctx: PipelineContext, backend: PipelineBackend) -> StageResul
         "subtitle_language": result.subtitle_language,
         "max_height": info.max_height,
     }
+    if ctx.repository is not None:
+        ctx.repository.update_task_metadata(
+            ctx.task.id,
+            title=info.title,
+            duration_s=info.duration_s,
+            thumbnail_path=files.get("thumbnail"),
+        )
     ctx.log.info(f"下载完成: {video.name}")
     return StageResult(files=files, meta=meta)
 

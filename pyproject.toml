@@ -53,6 +53,7 @@ testpaths = ["tests"]
 addopts = "-ra --import-mode=importlib"
 markers = [
   "integration: requires local ffmpeg",
+  "e2e: real HTTP smoke with fake providers",
   "network: requires network access",
   "slow: slow test",
 ]

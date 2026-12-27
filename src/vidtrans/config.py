@@ -11,7 +11,7 @@ import secrets
 import shutil
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     allow_insecure_bind: bool = False
     log_level: str = "INFO"
     environment: Literal["development", "production"] = "development"
+    web_dist_dir: Path | None = None
     max_duration_s: int = Field(default=4 * 3600, ge=60)
     max_upload_bytes: int = Field(default=20 * 1024**3, ge=1)
     max_tts_duration_s: int = Field(default=7200, ge=60)
@@ -187,7 +188,7 @@ class Settings(BaseSettings):
         return self.ass_font or platform_default_font()
 
 
-def load_settings(**overrides: object) -> Settings:
+def load_settings(**overrides: Any) -> Settings:
     """Load settings from environment and optional keyword overrides."""
 
     return Settings(**overrides)

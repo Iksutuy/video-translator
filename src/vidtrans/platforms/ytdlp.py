@@ -16,6 +16,7 @@ from vidtrans.domain.errors import (
     LoginRequiredError,
     TaskCancelled,
     ValidationError,
+    VidtransError,
 )
 from vidtrans.domain.languages import asr_language_code
 from vidtrans.domain.models import DownloadResult, VideoInfo
@@ -53,7 +54,7 @@ def parse_download_progress(line: str) -> float | None:
     return None
 
 
-def classify_download_error(text: str) -> DownloadError:
+def classify_download_error(text: str) -> VidtransError:
     """Map yt-dlp/subprocess stderr to a structured, user-actionable error."""
 
     sample = (text or "")[-4000:]
