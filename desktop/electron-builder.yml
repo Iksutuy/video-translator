@@ -39,7 +39,10 @@ nsis:
 mac:
   icon: build/icon.png
   category: public.app-category.video
-  identity: null
+  # Ad-hoc sign the arm64 app so macOS can launch it without a Developer ID
+  # certificate. The build stays unnotarized and Gatekeeper still asks the user
+  # to allow it on first launch.
+  identity: "-"
   hardenedRuntime: false
   gatekeeperAssess: false
   target:

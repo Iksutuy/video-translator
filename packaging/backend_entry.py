@@ -7,6 +7,25 @@ import os
 import sys
 import threading
 import time
+from contextlib import suppress
+
+
+def _terminate_children() -> None:
+    """Stop child processes (ffmpeg, yt-dlp) before the sidecar hard-exits."""
+
+    import psutil
+
+    try:
+        children = psutil.Process().children(recursive=True)
+    except psutil.Error:
+        return
+    for child in children:
+        with suppress(psutil.Error):
+            child.terminate()
+    _, alive = psutil.wait_procs(children, timeout=1)
+    for child in alive:
+        with suppress(psutil.Error):
+            child.kill()
 
 
 def _watch_parent(pid: int) -> None:
@@ -16,6 +35,7 @@ def _watch_parent(pid: int) -> None:
 
     while True:
         if not psutil.pid_exists(pid):
+            _terminate_children()
             os._exit(0)
         time.sleep(2)
 

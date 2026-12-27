@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -146,6 +147,120 @@ export function isAllowedNavigation(target: string, allowedOrigin: string): bool
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether a URL is a regular http(s) link that should open in the system
+ * browser instead of being loaded inside the app window. Other schemes
+ * (file:, javascript:, mailto:, ...) are rejected without handing them to the
+ * OS.
+ */
+export function isExternalHttpUrl(target: string): boolean {
+  try {
+    const { protocol } = new URL(target);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** Minimal view of the backend child process needed to stop it. */
+export interface BackendProcessHandle {
+  pid?: number;
+  exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
+  kill(signal?: NodeJS.Signals): boolean;
+  once(event: "exit", listener: () => void): unknown;
+}
+
+/** Whether the spawned backend process is still alive. */
+export function isBackendRunning(child: BackendProcessHandle | null): boolean {
+  return Boolean(
+    child && child.pid !== undefined && child.exitCode === null && child.signalCode === null,
+  );
+}
+
+/** Injection points for {@link terminateBackendProcess}; defaults use real OS APIs. */
+export interface TerminateBackendOptions {
+  platform?: NodeJS.Platform;
+  graceMs?: number;
+  spawnSync?: (command: string, args: string[]) => { status?: number | null; error?: Error };
+  killProcess?: (pid: number, signal: NodeJS.Signals) => void;
+}
+
+/**
+ * Stop the backend and any child processes it spawned (ffmpeg, yt-dlp).
+ *
+ * Windows kills the whole tree synchronously with `taskkill /T /F`. On POSIX
+ * the sidecar is spawned as its own process group (see main.ts), so the whole
+ * group receives SIGTERM and is escalated to SIGKILL after `graceMs`. The
+ * returned promise resolves on process exit or when the grace period ends, so
+ * the shell can wait briefly for a graceful shutdown without hanging on a
+ * wedged worker.
+ */
+export function terminateBackendProcess(
+  child: BackendProcessHandle | null,
+  options: TerminateBackendOptions = {},
+): Promise<void> {
+  if (child === null || !isBackendRunning(child)) {
+    return Promise.resolve();
+  }
+  const pid = child.pid as number;
+  const platform = options.platform ?? process.platform;
+  const graceMs = options.graceMs ?? 3000;
+  const runSync: (command: string, args: string[]) => { status?: number | null; error?: Error } =
+    options.spawnSync ??
+    ((command, args) => spawnSync(command, args, { windowsHide: true }));
+  const killProcess =
+    options.killProcess ??
+    ((targetPid: number, signal: NodeJS.Signals) => {
+      process.kill(targetPid, signal);
+    });
+
+  if (platform === "win32") {
+    const result = runSync("taskkill", ["/pid", String(pid), "/T", "/F"]);
+    if (result.error || result.status !== 0) {
+      try {
+        child.kill();
+      } catch {
+        // The process is already gone.
+      }
+    }
+    return Promise.resolve();
+  }
+
+  const signalTree = (signal: NodeJS.Signals): void => {
+    try {
+      killProcess(-pid, signal);
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {
+        // The process is already gone.
+      }
+    }
+  };
+
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      if (isBackendRunning(child)) {
+        signalTree("SIGKILL");
+      }
+      finish();
+    }, graceMs);
+    timer.unref();
+    child.once("exit", finish);
+    signalTree("SIGTERM");
+  });
 }
 
 /** Find an unused loopback port for the backend. */

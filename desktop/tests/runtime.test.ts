@@ -1,4 +1,6 @@
+import { EventEmitter } from "node:events";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
@@ -11,7 +13,12 @@ import {
   findFreePort,
   healthUrl,
   isAllowedNavigation,
+  isBackendRunning,
+  isExternalHttpUrl,
   resolveRuntimePaths,
+  terminateBackendProcess,
+  waitForHealth,
+  type BackendProcessHandle,
 } from "../src/runtime";
 
 describe("desktop runtime path resolution", () => {
@@ -147,5 +154,260 @@ describe("desktop navigation and health helpers", () => {
     expect(first).toBeGreaterThan(0);
     expect(second).toBeGreaterThan(0);
     expect(first).not.toBe(second);
+  });
+});
+
+describe("desktop launch edge cases", () => {
+  it("uses uv.exe for Windows development runs", () => {
+    const paths = resolveRuntimePaths({
+      isPackaged: false,
+      resourcesPath: "/unused",
+      repoRoot: "/repo",
+      userDataPath: "/user",
+      platform: "win32",
+      env: {},
+    });
+    const invocation = buildBackendInvocation(paths, 43210, "win32");
+    expect(invocation.command).toBe("uv.exe");
+    expect(invocation.cwd).toBe("/repo");
+  });
+
+  it("honours VIDTRANS_DATA_DIR and env binary overrides in packaged builds", () => {
+    const paths = resolveRuntimePaths({
+      isPackaged: true,
+      resourcesPath: "/app/resources",
+      repoRoot: "/repo",
+      userDataPath: "/user",
+      platform: "win32",
+      env: {
+        VIDTRANS_DATA_DIR: "D:/vt-data",
+        VIDTRANS_FFMPEG: "D:/custom/ffmpeg.exe",
+        VIDTRANS_FFPROBE: "D:/custom/ffprobe.exe",
+      },
+    });
+    expect(paths.dataDir).toBe("D:/vt-data");
+    expect(paths.ffmpeg).toBe("D:/custom/ffmpeg.exe");
+    expect(paths.ffprobe).toBe("D:/custom/ffprobe.exe");
+    expect(paths.backendBin).toContain("vidtrans-backend.exe");
+  });
+
+  it("runs the packaged backend from the data directory once it exists", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "vidtrans-cwd-"));
+    const dataDir = path.join(root, "data");
+    mkdirSync(dataDir);
+    const paths = resolveRuntimePaths({
+      isPackaged: true,
+      resourcesPath: "/app/resources",
+      repoRoot: "/repo",
+      userDataPath: root,
+      platform: "linux",
+      env: {},
+    });
+    const invocation = buildBackendInvocation(paths, 43210, "linux");
+    expect(invocation.cwd).toBe(dataDir);
+  });
+
+  it("fails clearly when a packaged build has no backend binary", () => {
+    const paths = {
+      isPackaged: true,
+      repoRoot: "/repo",
+      dataDir: "/tmp/data",
+      logsDir: "/tmp/logs",
+      webDist: "/app/resources/web/dist",
+      ffmpeg: "/app/resources/ffmpeg/ffmpeg",
+      ffprobe: "/app/resources/ffmpeg/ffprobe",
+      backendBin: null,
+    };
+    expect(() => buildBackendInvocation(paths, 43210, "linux")).toThrow(
+      "打包版本缺少 backend 可执行文件",
+    );
+  });
+
+  it("does not point the backend at bundled resources that are missing", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "vidtrans-missing-"));
+    const paths = {
+      isPackaged: true,
+      repoRoot: root,
+      dataDir: path.join(root, "data"),
+      logsDir: path.join(root, "logs"),
+      webDist: path.join(root, "missing-web"),
+      ffmpeg: path.join(root, "missing-ffmpeg"),
+      ffprobe: null,
+      backendBin: path.join(root, "missing-backend"),
+    };
+    const env = buildBackendEnv(paths, 5001, {});
+    expect(env.VIDTRANS_WEB_DIST_DIR).toBeUndefined();
+    expect(env.VIDTRANS_FFMPEG).toBeUndefined();
+    expect(env.VIDTRANS_FFPROBE).toBeUndefined();
+  });
+});
+
+class FakeBackend extends EventEmitter implements BackendProcessHandle {
+  pid: number | undefined = 4242;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  killCalls: Array<NodeJS.Signals | undefined> = [];
+
+  kill(signal?: NodeJS.Signals): boolean {
+    this.killCalls.push(signal);
+    return true;
+  }
+
+  exit(code: number | null, signal: NodeJS.Signals | null = null): void {
+    this.exitCode = code;
+    this.signalCode = signal;
+    this.emit("exit", code, signal);
+  }
+}
+
+describe("desktop external links and backend termination", () => {
+  it("only treats http(s) URLs as external links", () => {
+    expect(isExternalHttpUrl("https://example.com/help")).toBe(true);
+    expect(isExternalHttpUrl("http://example.com")).toBe(true);
+    expect(isExternalHttpUrl("HTTPS://example.com")).toBe(true);
+    expect(isExternalHttpUrl("file:///etc/passwd")).toBe(false);
+    expect(isExternalHttpUrl("javascript:alert(1)")).toBe(false);
+    expect(isExternalHttpUrl("mailto:help@example.com")).toBe(false);
+    expect(isExternalHttpUrl("not a url")).toBe(false);
+  });
+
+  it("detects whether the backend process is still running", () => {
+    const child = new FakeBackend();
+    expect(isBackendRunning(child)).toBe(true);
+    expect(isBackendRunning(null)).toBe(false);
+    const failed = new FakeBackend();
+    failed.pid = undefined;
+    expect(isBackendRunning(failed)).toBe(false);
+    child.exit(0);
+    expect(isBackendRunning(child)).toBe(false);
+  });
+
+  it("resolves immediately when there is no live backend", async () => {
+    const calls: number[] = [];
+    await terminateBackendProcess(null, { killProcess: (pid) => calls.push(pid) });
+    const child = new FakeBackend();
+    child.exit(0);
+    await terminateBackendProcess(child, { killProcess: (pid) => calls.push(pid) });
+    expect(calls).toEqual([]);
+  });
+
+  it("signals the POSIX process group and resolves when the backend exits", async () => {
+    const child = new FakeBackend();
+    const signals: Array<[number, NodeJS.Signals]> = [];
+    const stopping = terminateBackendProcess(child, {
+      platform: "linux",
+      graceMs: 1000,
+      killProcess: (pid, signal) => {
+        signals.push([pid, signal]);
+      },
+    });
+    expect(signals).toEqual([[-4242, "SIGTERM"]]);
+    child.exit(0, "SIGTERM");
+    await stopping;
+    expect(signals).toEqual([[-4242, "SIGTERM"]]);
+    expect(child.killCalls).toEqual([]);
+  });
+
+  it("escalates to SIGKILL when the backend ignores SIGTERM", async () => {
+    const child = new FakeBackend();
+    const signals: NodeJS.Signals[] = [];
+    await terminateBackendProcess(child, {
+      platform: "darwin",
+      graceMs: 20,
+      killProcess: (_pid, signal) => {
+        signals.push(signal);
+      },
+    });
+    expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  it("falls back to killing the child directly when the group is gone", async () => {
+    const child = new FakeBackend();
+    const stopping = terminateBackendProcess(child, {
+      platform: "linux",
+      graceMs: 1000,
+      killProcess: () => {
+        throw new Error("ESRCH");
+      },
+    });
+    expect(child.killCalls).toEqual(["SIGTERM"]);
+    child.exit(0, "SIGTERM");
+    await stopping;
+  });
+
+  it("uses taskkill /T /F on Windows", async () => {
+    const child = new FakeBackend();
+    const calls: Array<{ command: string; args: string[] }> = [];
+    await terminateBackendProcess(child, {
+      platform: "win32",
+      spawnSync: (command, args) => {
+        calls.push({ command, args });
+        return { status: 0 };
+      },
+    });
+    expect(calls).toEqual([{ command: "taskkill", args: ["/pid", "4242", "/T", "/F"] }]);
+    expect(child.killCalls).toEqual([]);
+  });
+
+  it("falls back to child.kill when taskkill fails on Windows", async () => {
+    const child = new FakeBackend();
+    await terminateBackendProcess(child, {
+      platform: "win32",
+      spawnSync: () => ({ status: 1, error: new Error("taskkill failed") }),
+    });
+    expect(child.killCalls).toEqual([undefined]);
+  });
+});
+
+describe("desktop backend health polling", () => {
+  function listen(handler: http.RequestListener): Promise<{ server: http.Server; port: number }> {
+    return new Promise((resolve) => {
+      const server = http.createServer(handler);
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address();
+        if (address && typeof address === "object") {
+          resolve({ server, port: address.port });
+        }
+      });
+    });
+  }
+
+  async function closeServer(server: http.Server): Promise<void> {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+  }
+
+  it("resolves once /api/v1/health returns 200", async () => {
+    const { server, port } = await listen((_request, response) => {
+      response.statusCode = 200;
+      response.end("ok");
+    });
+    try {
+      await waitForHealth(healthUrl(port), 2000, () => false);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("rejects immediately when the backend aborts", async () => {
+    await expect(
+      waitForHealth("http://127.0.0.1:1/api/v1/health", 2000, () => true),
+    ).rejects.toThrow("后端进程已退出");
+  });
+
+  it("reports the last health error when the deadline passes", async () => {
+    const { server, port } = await listen((_request, response) => {
+      response.statusCode = 503;
+      response.end("nope");
+    });
+    try {
+      await expect(waitForHealth(healthUrl(port), 80, () => false)).rejects.toThrow(
+        "后端启动超时：健康检查返回 HTTP 503",
+      );
+    } finally {
+      await closeServer(server);
+    }
   });
 });

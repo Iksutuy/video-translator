@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
 import path from "node:path";
 
@@ -11,7 +11,10 @@ import {
   findFreePort,
   healthUrl,
   isAllowedNavigation,
+  isBackendRunning,
+  isExternalHttpUrl,
   resolveRuntimePaths,
+  terminateBackendProcess,
   waitForHealth,
 } from "./runtime";
 
@@ -20,6 +23,9 @@ let backendProcess: ChildProcess | null = null;
 let backendLog: WriteStream | null = null;
 let backendReady = false;
 let isQuitting = false;
+let quitAllowed = false;
+let backendStop: Promise<void> | null = null;
+let backendStopped = false;
 let allowedOrigin: string | null = null;
 
 function appRoot(): string {
@@ -29,6 +35,55 @@ function appRoot(): string {
 function repoRoot(): string {
   // desktop/dist/main.js -> repository root in source checkouts.
   return path.resolve(__dirname, "..", "..");
+}
+
+/** Return a human-readable message for an unknown thrown value. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Append to the backend log file when the stream is still writable. */
+function writeLog(line: string): void {
+  if (backendLog && backendLog.writable) {
+    backendLog.write(line);
+  }
+}
+
+/**
+ * Open the append-only backend log stream. Logging errors (for example a full
+ * disk) are reported to stderr instead of crashing the main process.
+ */
+function openBackendLog(logPath: string): WriteStream {
+  const stream = createWriteStream(logPath, { flags: "a" });
+  stream.on("error", (error: Error) => {
+    process.stderr.write(`[desktop] backend log error: ${error.message}\n`);
+  });
+  return stream;
+}
+
+/** Hand an http(s) URL to the system browser without throwing on failure. */
+function openExternalUrl(url: string): void {
+  void shell.openExternal(url).catch((error: unknown) => {
+    writeLog(`[desktop] failed to open external URL: ${errorMessage(error)}\n`);
+  });
+}
+
+/**
+ * Restrict in-window navigation (including server redirects) to the local
+ * backend origin and send other http(s) links to the system browser.
+ */
+function attachNavigationGuard(window: BrowserWindow): void {
+  const guard = (event: { preventDefault(): void }, url: string): void => {
+    if (allowedOrigin && isAllowedNavigation(url, allowedOrigin)) {
+      return;
+    }
+    event.preventDefault();
+    if (isExternalHttpUrl(url)) {
+      openExternalUrl(url);
+    }
+  };
+  window.webContents.on("will-navigate", guard);
+  window.webContents.on("will-redirect", guard);
 }
 
 function createWindow(): BrowserWindow {
@@ -48,51 +103,57 @@ function createWindow(): BrowserWindow {
     },
   });
 
-  window.once("ready-to-show", () => window.show());
-  void window.loadFile(path.join(appRoot(), "loading.html"));
-
+  window.once("ready-to-show", () => {
+    if (!window.isDestroyed()) {
+      window.show();
+    }
+  });
+  attachNavigationGuard(window);
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("https://") || url.startsWith("http://")) {
-      void shell.openExternal(url);
+    if (isExternalHttpUrl(url)) {
+      openExternalUrl(url);
     }
     return { action: "deny" };
   });
-
   window.on("closed", () => {
-    mainWindow = null;
+    if (mainWindow === window) {
+      mainWindow = null;
+    }
+  });
+  void window.loadFile(path.join(appRoot(), "loading.html")).catch((error: unknown) => {
+    writeLog(`[desktop] failed to load loading page: ${errorMessage(error)}\n`);
   });
 
   return window;
 }
 
-function writeLog(line: string): void {
-  backendLog?.write(line);
-}
-
-function attachNavigationGuard(window: BrowserWindow): void {
-  window.webContents.on("will-navigate", (event, url) => {
-    if (allowedOrigin && isAllowedNavigation(url, allowedOrigin)) {
-      return;
-    }
-    event.preventDefault();
-    if (url.startsWith("https://") || url.startsWith("http://")) {
-      void shell.openExternal(url);
-    }
-  });
-}
-
+/**
+ * Handle an unexpected backend exit after startup: keep the window open with an
+ * error dialog and quit only once the user dismisses it.
+ */
 function handleBackendExit(code: number | null, signal: NodeJS.Signals | null): void {
   if (isQuitting || !backendReady) {
     return;
   }
-  void dialog.showMessageBox({
-    type: "error",
-    title: "Video Translator",
-    message: "后端服务已退出",
-    detail: `退出码：${code ?? "无"}，信号：${signal ?? "无"}。请查看日志后重启应用。\n日志：${app.getPath("userData")}/logs/backend.log`,
-    buttons: ["确定"],
-  });
-  app.quit();
+  backendReady = false;
+  void (async () => {
+    try {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "Video Translator",
+        message: "后端服务已退出",
+        detail: `退出码：${code ?? "无"}，信号：${signal ?? "无"}。请查看日志后重启应用。\n日志：${app.getPath("userData")}/logs/backend.log`,
+        buttons: ["确定"],
+      });
+    } catch (error) {
+      writeLog(`[desktop] failed to show backend exit dialog: ${errorMessage(error)}\n`);
+    } finally {
+      if (!isQuitting) {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  })();
 }
 
 async function startBackend(): Promise<{ port: number; origin: string }> {
@@ -107,8 +168,11 @@ async function startBackend(): Promise<{ port: number; origin: string }> {
   mkdirSync(paths.logsDir, { recursive: true });
 
   const logPath = path.join(paths.logsDir, "backend.log");
-  backendLog = createWriteStream(logPath, { flags: "a" });
+  backendLog = openBackendLog(logPath);
   const port = await findFreePort();
+  if (isQuitting) {
+    throw new Error("应用正在退出");
+  }
   const invocation = buildBackendInvocation(paths, port, process.platform);
   const env = buildBackendEnv(paths, port);
   env.VIDTRANS_DESKTOP_PARENT_PID = String(process.pid);
@@ -119,6 +183,9 @@ async function startBackend(): Promise<{ port: number; origin: string }> {
     env,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
+    // Own process group on POSIX so quitting can signal the whole tree
+    // (uvicorn plus its ffmpeg / yt-dlp children) instead of only the sidecar.
+    detached: process.platform !== "win32",
   });
   backendProcess = child;
   child.stdout?.on("data", (chunk: Buffer) => writeLog(chunk.toString("utf8")));
@@ -149,24 +216,88 @@ async function startBackend(): Promise<{ port: number; origin: string }> {
   return { port, origin };
 }
 
-function terminateBackend(): void {
+/** Close the backend log stream exactly once. */
+function closeBackendLog(): void {
+  const log = backendLog;
+  backendLog = null;
+  log?.end();
+}
+
+/**
+ * Stop the backend (and its process tree) once and remember the shutdown
+ * promise so repeated quit requests wait for the same termination.
+ */
+function stopBackend(): Promise<void> {
+  if (backendStop) {
+    return backendStop;
+  }
   const child = backendProcess;
   backendProcess = null;
-  if (child && child.exitCode === null) {
-    if (process.platform === "win32") {
-      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
-    } else {
-      child.kill("SIGTERM");
-      const timer = setTimeout(() => {
-        if (child.exitCode === null) {
-          child.kill("SIGKILL");
-        }
-      }, 1500);
-      timer.unref();
-    }
+  if (!isBackendRunning(child)) {
+    backendStopped = true;
+    closeBackendLog();
+    backendStop = Promise.resolve();
+    return backendStop;
   }
-  backendLog?.end();
-  backendLog = null;
+  backendStop = terminateBackendProcess(child).finally(() => {
+    backendStopped = true;
+    closeBackendLog();
+  });
+  return backendStop;
+}
+
+/**
+ * Load the local SPA into a window and show it. Closing the window while the
+ * load is still pending is treated as a normal close, not a startup failure.
+ */
+async function loadAppWindow(window: BrowserWindow, origin: string): Promise<void> {
+  if (window.isDestroyed()) {
+    return;
+  }
+  try {
+    await window.loadURL(`${origin}/`);
+  } catch (error) {
+    if (window.isDestroyed() || mainWindow !== window) {
+      // The window was closed while the SPA was still loading.
+      return;
+    }
+    throw error;
+  }
+  if (!window.isDestroyed()) {
+    window.show();
+  }
+}
+
+/** Focus the existing window; returns false when there is no live window. */
+function focusExistingWindow(): boolean {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return false;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.focus();
+  return true;
+}
+
+/** Create the main window and load the SPA when the backend origin is known. */
+function createMainWindow(): void {
+  if (!app.isReady()) {
+    return;
+  }
+  mainWindow = createWindow();
+  if (allowedOrigin) {
+    void loadAppWindow(mainWindow, allowedOrigin).catch((error: unknown) => {
+      const message = errorMessage(error);
+      writeLog(`[desktop] failed to load app window: ${message}\n`);
+      if (!isQuitting) {
+        dialog.showErrorBox(
+          "Video Translator 无法加载界面",
+          `${message}\n\n日志：${app.getPath("userData")}/logs/backend.log`,
+        );
+      }
+    });
+  }
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -174,17 +305,28 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore();
-      }
-      mainWindow.focus();
+    if (!focusExistingWindow()) {
+      createMainWindow();
     }
   });
 
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
     isQuitting = true;
-    terminateBackend();
+    if (quitAllowed) {
+      return;
+    }
+    const stopping = backendStop !== null && !backendStopped;
+    if (isBackendRunning(backendProcess) || stopping) {
+      event.preventDefault();
+      void stopBackend().then(() => {
+        if (!quitAllowed) {
+          quitAllowed = true;
+          app.quit();
+        }
+      });
+      return;
+    }
+    void stopBackend();
   });
 
   app.on("window-all-closed", () => {
@@ -193,12 +335,20 @@ if (!gotLock) {
     }
   });
 
+  // The backend runs in its own process group on POSIX, so terminal signals
+  // must trigger the normal quit path (which stops the whole group) instead
+  // of relying on the default signal delivery to children.
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      if (!isQuitting) {
+        app.quit();
+      }
+    });
+  }
+
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createWindow();
-      if (allowedOrigin) {
-        void mainWindow.loadURL(`${allowedOrigin}/`);
-      }
+      createMainWindow();
     }
   });
 
@@ -210,14 +360,13 @@ if (!gotLock) {
     try {
       const { origin } = await startBackend();
       allowedOrigin = origin;
-      if (!mainWindow) {
+      const window = mainWindow;
+      if (!window || window.isDestroyed()) {
         return;
       }
-      attachNavigationGuard(mainWindow);
-      await mainWindow.loadURL(`${origin}/`);
-      mainWindow.show();
+      await loadAppWindow(window, origin);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       writeLog(`[desktop] startup failed: ${message}\n`);
       if (!isQuitting) {
         dialog.showErrorBox(
@@ -226,8 +375,11 @@ if (!gotLock) {
         );
       }
       isQuitting = true;
-      terminateBackend();
-      app.quit();
+      backendReady = false;
+      await stopBackend();
+      if (!quitAllowed) {
+        app.quit();
+      }
     }
   });
 }
