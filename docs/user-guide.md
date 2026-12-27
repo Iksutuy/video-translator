@@ -9,7 +9,7 @@ Video Translator 把 YouTube / 哔哩哔哩链接变成带字幕的视频：粘�
 
 ### 桌面发布版（Windows / macOS / Linux，推荐）
 
-从 GitHub Release 下载对应平台产物（Windows `VideoTranslator-0.2.0-win-x64.exe` 或 `VideoTranslator-0.2.0-win-x64.zip`；macOS arm64 `VideoTranslator-0.2.0-mac-arm64.dmg`；Linux `VideoTranslator-0.2.0-linux-x86_64.AppImage` 或 `VideoTranslator-0.2.0-linux-x64.tar.gz`），安装或解压后直接运行。桌面版会启动内置后端与内置 ffmpeg，并打开 Pop Material 窗口，无需浏览器或单独安装依赖。数据目录在系统用户数据目录（Windows `%APPDATA%\Video Translator\data`），日志在 `<userData>/logs/backend.log`。发布产物需由 GitHub Release（推送 `v*` 标签由 release 工作流构建）或本地构建提供；当前仓库未配置 GitHub remote。完整步骤、签名提示与故障排查见 [桌面版指南](desktop.md)。
+从 GitHub Release 下载对应平台产物（Windows `VideoTranslator-0.2.0-win-x64.exe` 或 `VideoTranslator-0.2.0-win-x64.zip`；macOS arm64 `VideoTranslator-0.2.0-mac-arm64.dmg`；Linux `VideoTranslator-0.2.0-linux-x86_64.AppImage` 或 `VideoTranslator-0.2.0-linux-x64.tar.gz`），安装或解压后直接运行。桌面版会启动内置后端与内置 ffmpeg，并打开 Pop Material 窗口，无需浏览器或单独安装依赖。数据目录在系统用户数据目录（Windows `%APPDATA%\Video Translator\data`），日志在 `<userData>/logs/backend.log`。发布产物由 GitHub Release（推送 `v*` 标签由 release 工作流构建）或本地构建提供；发布页：https://github.com/Iksutuy/video-translator/releases 。完整步骤、签名提示与故障排查见 [桌面版指南](desktop.md)。
 
 ### 源码 / 浏览器
 

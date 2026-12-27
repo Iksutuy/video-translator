@@ -49,13 +49,13 @@
 
 ### 方式 A：桌面发布版（推荐给 Windows / macOS 用户）
 
-从 GitHub Release 下载对应平台产物（见 [桌面版指南](docs/desktop.md)；当前仓库未配置 GitHub remote，产物需先由 CI 或本地构建，见下）：
+从 GitHub Release 下载对应平台产物（见 [桌面版指南](docs/desktop.md)；发布页：https://github.com/Iksutuy/video-translator/releases）：
 
 - **Windows**：`VideoTranslator-0.2.0-win-x64.exe`（安装包）或 `VideoTranslator-0.2.0-win-x64.zip`（便携版）。安装包安装后从快捷方式启动，便携 zip 解压后运行其中的 `video-translator.exe`；无需安装 Python、Node 或 ffmpeg；在界面「设置」中填 provider / Cookie 即可开始。未签名版本首次运行可能被 SmartScreen 提示，选择“更多信息 → 仍要运行”。
 - **macOS arm64**：`VideoTranslator-0.2.0-mac-arm64.dmg`（或 `.zip`；未使用 Developer ID 签名、未公证，macOS 应用为 ad-hoc 签名，首次需在“隐私与安全性”允许；Intel Mac 请用源码或 Docker）。
 - **Linux x64**：`VideoTranslator-0.2.0-linux-x86_64.AppImage`（`chmod +x` 后运行）或 `VideoTranslator-0.2.0-linux-x64.tar.gz`（解压后运行 `VideoTranslator-0.2.0-linux-x64/video-translator`）。
 
-桌面版数据目录位于系统用户数据目录（Windows `%APPDATA%\Video Translator\data`、macOS `~/Library/Application Support/Video Translator/data`、Linux `~/.config/Video Translator/data`），日志在 `<userData>/logs/backend.log`（Windows 为 `%APPDATA%\Video Translator\logs\backend.log`）；内置 ffmpeg/ffprobe，无需另装。当前仓库未配置 GitHub remote，Release 产物需先添加 remote 并推送 `v*` 标签触发 `.github/workflows/release.yml`（首次可先手动触发 `workflow_dispatch`，只构建不发布），或在本地构建；三平台产物随附 `SHA256SUMS-<platform>.txt`。
+桌面版数据目录位于系统用户数据目录（Windows `%APPDATA%\Video Translator\data`、macOS `~/Library/Application Support/Video Translator/data`、Linux `~/.config/Video Translator/data`），日志在 `<userData>/logs/backend.log`（Windows 为 `%APPDATA%\Video Translator\logs\backend.log`）；内置 ffmpeg/ffprobe，无需另装。仓库：https://github.com/Iksutuy/video-translator；推送 `v*` 标签会触发 `.github/workflows/release.yml` 构建发布（首次可先手动触发 `workflow_dispatch`，只构建不发布），也可按桌面指南在本地构建；三平台产物随附 `SHA256SUMS-<platform>.txt`。
 
 ### 方式 B：源码运行（浏览器访问 / 开发）
 
@@ -174,7 +174,7 @@ uv run vidtrans check
 **注意事项 / Notes**
 
 - Windows/macOS 实际发布构建需由 GitHub Actions 或目标机器执行；本环境已验证 Linux 解包构建、AppImage/tar.gz 产物与冻结 sidecar，并在 Xvfb + 临时 GTK/ATK 运行库下完成打包 AppImage 冒烟（无截图/人工视觉验收）。普通桌面环境仍需具备 GTK/ATK 等 Electron 运行库。
-- 本仓库当前未配置 GitHub remote：需推送 `v*` 标签由 release 工作流构建发布，或按 [桌面版指南](docs/desktop.md) 本地构建；首次发布建议先手动触发 `workflow_dispatch` 验证三平台构建（只构建，不发布）。操作步骤与回滚见 [发布流程与回滚手册](docs/release-process.md)；产物随附的 `SHA256SUMS-<platform>.txt` 仅用于完整性校验，不等同代码签名。
+- 发布仓库：[https://github.com/Iksutuy/video-translator](https://github.com/Iksutuy/video-translator)；推送 `v*` 标签由 release 工作流构建发布，或按 [桌面版指南](docs/desktop.md) 本地构建；首次发布前可手动触发 `workflow_dispatch` 验证三平台构建（只构建，不发布）。操作步骤与回滚见 [发布流程与回滚手册](docs/release-process.md)；产物随附的 `SHA256SUMS-<platform>.txt` 仅用于完整性校验，不等同代码签名。
 - 未配置正式代码签名/公证（Windows 未签名，macOS 为 ad-hoc 签名、未公证）；macOS 仅 arm64；Intel Mac 请用源码或 Docker。
 - 内置 FFmpeg 为 GPL 构建，分发需遵守 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 GPL 义务。
 

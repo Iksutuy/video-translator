@@ -65,11 +65,11 @@ Get-Content "$env:APPDATA\Video Translator\logs\backend.log" -Tail 100
 Start-Process "$env:APPDATA\Video Translator\data"
 ```
 
-> 发布产物需由 GitHub Release 提供：推送 `v*` 标签由 release 工作流构建发布，或按 §4 在本机构建；首次发布前可先手动触发 `workflow_dispatch` 验证三平台构建（只构建，不发布）。当前仓库未配置 GitHub remote，尚无已发布的 GitHub Release；操作步骤见 [发布流程](release-process.md)。
+> 发布产物由 GitHub Release 提供（发布页：https://github.com/Iksutuy/video-translator/releases）：推送 `v*` 标签由 release 工作流构建发布，或按 §4 在本机构建；首次发布前可手动触发 `workflow_dispatch` 验证三平台构建（只构建，不发布）。操作步骤见 [发布流程](release-process.md)。
 
 ### 2.2 从源码运行（开发 / 自定义）
 
-前置：Python 3.12+、[uv](https://docs.astral.sh/uv/)、Node.js 22.12+、pnpm 12.18、ffmpeg/ffprobe（带 libass）。在仓库根目录执行（本仓库暂无 GitHub remote，`git clone <repo>` 需替换为实际仓库地址；已有工作副本可跳过 clone）：
+前置：Python 3.12+、[uv](https://docs.astral.sh/uv/)、Node.js 22.12+、pnpm 12.18、ffmpeg/ffprobe（带 libass）。在仓库根目录执行（仓库地址：https://github.com/Iksutuy/video-translator；已有工作副本可跳过 clone）：
 
 ```powershell
 git clone <repo> video-translator
@@ -162,7 +162,7 @@ pnpm --dir desktop exec electron-builder --linux --publish never
 - `validate` 门禁（三平台构建之前）：版本/标签一致性（`scripts/check_release_version.py`；标签推送校验 `pyproject.toml`、`src/vidtrans/__init__.py`、`web/package.json`、`desktop/package.json` 与 `docs/releases/<tag>.md`，手动触发只校验四处清单版本一致）；后端全量测试（含 ffmpeg）、`ruff check`、`mypy src`；前端 lint/test/build；桌面 lint/test/build。
 - `build-desktop`（依赖 `validate`）：Linux（ubuntu-latest）、Windows（windows-latest）、macOS 15 arm64（macos-15）三平台分别构建；构建后运行 `scripts/verify_desktop_bundle.py` 校验解包资源并执行冻结后端 `--version` / `check`（`check` 需要 CJK 字体，工作流会在 Linux / Windows runner 安装 Noto CJK），再由 `scripts/generate_release_checksums.py` 生成 `SHA256SUMS-<platform>.txt`；Linux 额外运行 Xvfb 无头冒烟（启动打包应用并检查后端日志中的 health/options）；上传产物与校验和。
 - `publish`（仅 `v*` 标签 push，依赖 `build-desktop`）：下载三平台 artifacts，确认 `docs/releases/<tag>.md` 非空，逐平台用 `sha256sum --strict -c` 校验 `SHA256SUMS-<platform>.txt`，然后以该 release notes 为正文创建 GitHub Release。工作流默认 `contents: read`，仅 `publish` job 声明 `contents: write`。
-- 权限与环境：`publish` job 绑定 GitHub Environment `release`（建议在仓库 Settings → Environments 配置 required reviewers，使标签推送不能无人审核直接发布），使用 `secrets.GITHUB_TOKEN`。本仓库当前没有 GitHub remote，上述云端步骤尚未实际执行。
+- 权限与环境：`publish` job 绑定 GitHub Environment `release`（建议在仓库 Settings → Environments 配置 required reviewers，使标签推送不能无人审核直接发布），使用 `secrets.GITHUB_TOKEN`。仓库已推送至 GitHub；上述云端步骤由 release 工作流执行，签名/审批等可选设置见 [发布流程](release-process.md)。
 - 打标签发布前，建议先手动触发 `workflow_dispatch` 跑完整 `validate` + 三平台构建（只构建，不发布），确认产物与校验和后再推送 `v*` 标签。
 - 当前未启用 GitHub artifact attestations / 构建来源证明；校验和只验证下载完整性。启用方式见 [发布流程](release-process.md) 第 7 节。
 

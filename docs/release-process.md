@@ -1,6 +1,6 @@
 # 发布流程（Release Process）
 
-> 当前仓库没有 GitHub remote，`v0.2.0` 只是本地标签，发布工作流尚未在云端实际运行。本文描述推送到 GitHub 后的标准发布流程；首次发布前请先完成文末「GitHub 仓库设置」。
+> 仓库：https://github.com/Iksutuy/video-translator；`v0.2.0` 发布结果见 https://github.com/Iksutuy/video-translator/releases 。发布工作流在 GitHub Actions 运行；签名、标签/分支保护和 `release` 审批等可选设置见文末「GitHub 仓库设置」。
 >
 > 相关文档：[桌面版与统一发布](desktop.md)、[发布说明 0.2.0](releases/v0.2.0.md)、[第三方许可](../THIRD_PARTY_NOTICES.md)。
 
@@ -118,7 +118,7 @@ sha256sum -c SHA256SUMS-linux.txt   # macOS: shasum -a 256 -c SHA256SUMS-linux.t
 
 ## 7. 构建来源证明（Provenance）
 
-当前**未启用** GitHub artifact attestations：本仓库尚无 remote，无法确认仓库可见性与套餐是否支持，且不应在未验证的 CI 权限下盲目添加 `id-token` / `attestations` 权限。
+当前**未启用** GitHub artifact attestations：本仓库为公开仓库，支持该能力，但尚未添加 `id-token` / `attestations` 权限与步骤；启用前请在公开仓库/Enterprise 条件下验证。
 
 如后续仓库为公开仓库（或 Enterprise Cloud），可在 `build-desktop` job 增加权限 `id-token: write`、`attestations: write`（`contents: read`），在生成校验和后执行：
 
@@ -160,9 +160,9 @@ sha256sum -c SHA256SUMS-linux.txt   # macOS: shasum -a 256 -c SHA256SUMS-linux.t
 
 ## 11. 必需的 GitHub 仓库设置
 
-1. 创建 GitHub 仓库并添加 remote（当前无 remote，`v0.2.0` 仅在本地），推送 `main` 与标签后才能触发云端发布。
-2. Settings → Actions → General → Workflow permissions：允许工作流使用 `contents: write`（或至少允许发布 job 使用 `contents: write`；工作流已在 publish job 限定写权限）。
-3. 标签保护 / Rulesets：保护 `v*` 标签，限制仅发布维护者可创建、移动或删除，禁止强制更新与删除。
-4. 分支保护：保护 `main`，要求 CI 通过后再合并与打标签。
-5. 建议创建名为 `release` 的 Environment 并配置 Required reviewers（发布维护者）：`publish` job 已引用 `environment: release`，配置后打标签不会自动发布，需人工批准；如需保护签名构建，可将签名 Secrets 放到环境或在 build job 增加环境审批。
-6. 开启 Actions 并确认 `GITHUB_TOKEN` 具备创建 Release 的权限；如需环境审批，为 `release` 环境添加审核人。
+1. 仓库已创建并添加 `origin`：https://github.com/Iksutuy/video-translator；推送 `main` 与 `v*` 标签可触发发布。
+2. Workflow permissions：仓库已设置 `default_workflow_permissions=write`；工作流仍按最小权限运行，仅 `publish` job 请求 `contents: write`。
+3. 标签保护 / Rulesets：**尚未设置**。建议保护 `v*` 标签，限制仅发布维护者可创建、移动或删除，禁止强制更新与删除。
+4. 分支保护：**尚未设置**。建议保护 `main`，要求 CI 通过后再合并与打标签。
+5. `release` Environment 已创建（无 required reviewers，故标签推送可自动发布）。如需人工审批，在 Settings → Environments → `release` 添加 Required reviewers；如需保护签名构建，可将签名 Secrets 放到环境或给 build job 增加审批。
+6. Actions 已启用；`GITHUB_TOKEN` 由工作流 `publish` job 的 `contents: write` 权限创建 Release。
