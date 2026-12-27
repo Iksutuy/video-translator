@@ -1,9 +1,10 @@
-"""Environment check (`vidtrans check`) and `scripts/check_env.py` tests."""
+"""Environment check (`vidtrans check`), `scripts/check_env.py` and compose tests."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 
 from vidtrans import cli
 from vidtrans.cli import collect_checks, find_installed_font
@@ -408,6 +410,75 @@ def test_default_probes_report_local_environment(tmp_path: Path) -> None:
     installed, version = cli._ytdlp_probe()
     assert installed is True
     assert version
+
+
+def _compose_services() -> dict[str, Any]:
+    """Load the Compose services that back the documented Docker deployment."""
+
+    path = Path(__file__).resolve().parents[1] / "docker-compose.yml"
+    compose = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return compose["services"]
+
+
+def _compose_env_value(value: Any) -> str:
+    """Resolve a ``${VAR:-default}`` reference to its default for manifest checks."""
+
+    text = "" if value is None else str(value)
+    if text.startswith("${") and text.endswith("}") and ":-" in text:
+        return text[2:-1].split(":-", 1)[1]
+    return text
+
+
+def _service_settings(tmp_path: Path, service: dict[str, Any]) -> Settings:
+    """Build Settings from the image ENV defaults plus one Compose service environment."""
+
+    env = {
+        "VIDTRANS_DATA_DIR": "/data",
+        "VIDTRANS_HOST": "0.0.0.0",
+        "VIDTRANS_PORT": "8080",
+        "VIDTRANS_WEB_DIST_DIR": "/app/web/dist",
+    }
+    for key, raw in service.get("environment", {}).items():
+        env[key] = _compose_env_value(raw)
+    values: dict[str, Any] = {
+        key.removeprefix("VIDTRANS_").lower(): value
+        for key, value in env.items()
+        if key.startswith("VIDTRANS_")
+    }
+    values["data_dir"] = tmp_path / "data"
+    return Settings(_env_file=None, **values)
+
+
+def test_docker_compose_deployment_invariants() -> None:
+    services = _compose_services()
+    workers = [
+        name
+        for name, service in services.items()
+        if service.get("command") == ["vidtrans", "worker"]
+    ]
+
+    assert workers == ["worker"]
+    api = services["api"]
+    worker = services["worker"]
+    assert api["command"] == ["vidtrans", "serve", "--no-worker"]
+    assert api["ports"] == ["127.0.0.1:${VIDTRANS_PORT:-8080}:8080"]
+    assert api["environment"]["VIDTRANS_WEB_DIST_DIR"] == "/app/web/dist"
+    assert worker["depends_on"]["api"]["condition"] == "service_healthy"
+    # The image healthcheck probes the API port; the worker serves no HTTP.
+    assert worker.get("healthcheck", {}).get("disable") is True
+    assert api["volumes"] == worker["volumes"] == ["vidtrans-data:/data"]
+
+
+def test_docker_compose_services_satisfy_settings_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in list(os.environ):
+        if key.startswith("VIDTRANS_"):
+            monkeypatch.delenv(key, raising=False)
+    services = _compose_services()
+    for name in ("api", "worker"):
+        settings = _service_settings(tmp_path, services[name])
+        assert settings.data_path == (tmp_path / "data").resolve()
 
 
 @pytest.fixture(scope="module")

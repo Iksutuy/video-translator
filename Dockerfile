@@ -1,7 +1,7 @@
 # Video Translator image.
 #
-# Stage 1 builds the Pop Material SPA with Node + pnpm (expects web/package.json,
-# optional web/pnpm-lock.yaml, output web/dist).
+# Stage 1 builds the Pop Material SPA with Node + pnpm from web/package.json and
+# web/pnpm-lock.yaml (frozen install, output web/dist).
 # Stage 2 installs the locked Python runtime into /app/.venv with uv.
 # Stage 3 is the slim runtime: ffmpeg (libass + libx264), Noto CJK fonts,
 # non-root user, /data volume, healthcheck and `vidtrans serve`.
@@ -17,13 +17,11 @@ WORKDIR /web
 # Pin the pnpm version that generated web/pnpm-lock.yaml.
 RUN npm install --global pnpm@12.18.0
 
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
 COPY web/ ./
-RUN if [ -f pnpm-lock.yaml ]; then \
-      pnpm install --frozen-lockfile; \
-    else \
-      pnpm install --no-frozen-lockfile; \
-    fi \
-    && pnpm build
+RUN pnpm build
 
 # --- Stage 2: Python virtualenv from uv.lock --------------------------------
 FROM python:3.12-slim-bookworm AS python-build
@@ -82,8 +80,9 @@ USER app
 EXPOSE 8080
 VOLUME ["/data"]
 
-# /api/v1/health is public and returns 200 when the API is up.
+# /api/v1/health is public and returns 200 when the API is up. Read the port
+# from VIDTRANS_PORT so overriding the container port does not break the probe.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=6 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health', timeout=4)"]
+    CMD ["python", "-c", "import os, urllib.request; port = os.environ.get('VIDTRANS_PORT', '8080'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/v1/health', timeout=4)"]
 
 CMD ["vidtrans", "serve"]

@@ -18,8 +18,9 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 
 ## 2. 登录
 
-- 未配置 `VIDTRANS_AUTH_PASSWORD_HASH` 时无需登录，页面直接进入首页（仅适合本机使用）。
-- 配置后，页面会跳到登录页；输入部署者设置的密码即可。登录状态保存在 HttpOnly 会话 Cookie 中，有效期 7 天，过期后重新登录。
+- 未配置 `VIDTRANS_AUTH_PASSWORD_HASH` 且未启用 `VIDTRANS_TRUST_PROXY_AUTH` 时无需登录，页面直接进入首页（仅适合本机使用）。
+- 配置 `VIDTRANS_AUTH_PASSWORD_HASH` 后，页面会跳到登录页；输入部署者设置的密码即可。登录状态保存在 HttpOnly 会话 Cookie 中，有效期 7 天，过期后重新登录。
+- 启用反向代理认证（`VIDTRANS_TRUST_PROXY_AUTH=true`，见部署指南第 4 节）时，由可信反向代理携带 `X-Forwarded-User` 完成认证；未经代理直接访问会返回 401，密码登录接口返回 `proxy_auth_required`。
 - 首页右上角/设置中可退出登录。
 
 ## 3. 设置页

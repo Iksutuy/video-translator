@@ -83,7 +83,16 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    # The image healthcheck probes the API port; the worker serves no HTTP, so
+    # it would otherwise always report unhealthy.
+    healthcheck:
+      disable: true
     environment:
+      # The worker binds no port. Keep the host on loopback so the image-level
+      # VIDTRANS_HOST=0.0.0.0 does not trip the non-loopback bind guard when
+      # VIDTRANS_AUTH_PASSWORD_HASH / VIDTRANS_ALLOW_INSECURE_BIND are unset
+      # or false.
+      VIDTRANS_HOST: 127.0.0.1
       VIDTRANS_DATA_DIR: /data
       VIDTRANS_DATABASE_URL: "${VIDTRANS_DATABASE_URL:-}"
       VIDTRANS_SECRET_KEY: "${VIDTRANS_SECRET_KEY:-}"

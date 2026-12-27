@@ -11,9 +11,9 @@
 | 组件 | 要求 | 说明 |
 | --- | --- | --- |
 | Python | 3.12 或 3.13 | `pyproject.toml` 限制 `>=3.12,<3.14` |
-| uv | 最新稳定版 | 依赖安装与运行；`uv sync` 依据 `uv.lock` |
-| Node.js | 22+ | 仅构建前端时需要 |
-| pnpm | 12 | 仅构建前端时需要；`web/pnpm-lock.yaml` 由 pnpm 12 生成 |
+| uv | 0.13.7（镜像与 CI 固定）或更新稳定版 | 依赖安装与运行；`uv sync` 依据 `uv.lock` |
+| Node.js | 22.12+ | 仅构建前端时需要（Vite 8 / Vitest 5 要求；镜像与 CI 使用 Node 22） |
+| pnpm | 12.18.0 | 仅构建前端时需要；镜像与 CI 固定 12.18.0，`web/pnpm-lock.yaml` 由 pnpm 12 生成并以 `--frozen-lockfile` 安装 |
 | ffmpeg / ffprobe | 含 `libass`、`libx264` | 硬字幕依赖 `ass` 滤镜；CPU 回退依赖 `libx264` |
 | CJK 字体 | Noto Sans CJK SC / Microsoft YaHei / PingFang SC | Linux 安装 `fonts-noto-cjk` 或文泉驿；`vidtrans check` 会按平台探测字体目录 |
 | 可选 GPU | NVIDIA CUDA（faster-whisper）、NVENC、VideoToolbox | 没有 GPU 时云 ASR + CPU 编码可用 |
@@ -27,7 +27,7 @@
 # 原生
 uv run vidtrans check
 # 或本地 / CI 包装脚本（优先 uv，缺失 uv 时回退到 python -m vidtrans.cli）
-python scripts/check_env.py
+python3 scripts/check_env.py   # Windows: python scripts/check_env.py
 
 # Docker（镜像构建后）
 docker compose exec worker vidtrans check
@@ -116,7 +116,7 @@ VIDTRANS_AUTH_PASSWORD_HASH='$argon2id$v=19$m=65536,t=3,p=4$...'
 
 镜像为多阶段构建：
 
-1. `node:22-bookworm-slim` + pnpm 12 构建 `web/`，产物 `web/dist`；
+1. `node:22-bookworm-slim` + pnpm 12.18.0：`pnpm install --frozen-lockfile` 后构建 `web/`，产物 `web/dist`；
 2. `python:3.12-slim-bookworm` + uv 0.13.7，按 `uv.lock` 安装运行时依赖（`uv sync --frozen --no-dev --no-editable`）；
 3. 精简运行时：ffmpeg（libass + libx264）、fontconfig、`fonts-noto-cjk`、非 root 用户 `app`（UID/GID 10001）、`/data` 数据卷、健康检查 `/api/v1/health`、默认命令 `vidtrans serve`。
 
@@ -133,13 +133,13 @@ docker compose logs -f api worker
 
 - 打开 `http://127.0.0.1:8080`；健康检查：`curl http://127.0.0.1:8080/api/v1/health`。
 - `api` 服务运行 `vidtrans serve --no-worker`，只提供 API + SPA；`worker` 服务运行 `vidtrans worker`，是唯一消费队列的进程。
-- 两个服务共享命名卷 `video-translator_vidtrans-data`（容器内 `/data`）；重启策略 `unless-stopped`；`worker` 等待 `api` 健康后启动。
+- 两个服务共享命名卷 `video-translator_vidtrans-data`（容器内 `/data`）；重启策略 `unless-stopped`；`worker` 等待 `api` 健康后启动。`worker` 不提供 HTTP，因此 Compose 关闭了它的健康检查（否则会继承镜像中探测 API 端口的 `HEALTHCHECK` 而一直显示 unhealthy），并把它的 `VIDTRANS_HOST` 固定为 `127.0.0.1`。
 - 端口默认仅发布到宿主 `127.0.0.1`：`127.0.0.1:${VIDTRANS_PORT:-8080}:8080`。容器内固定监听 `8080`，`VIDTRANS_PORT` 只改变宿主端口。
-- 容器内必须监听 `0.0.0.0` 才能被端口映射访问，因此 Compose 默认显式设置 `VIDTRANS_ALLOW_INSECURE_BIND=true`；安全性由「宿主只发布到回环地址」保证。要扩大监听范围（见 5.2），先设置登录哈希并把该项改为 `false`。
+- `api` 在容器内必须监听 `0.0.0.0` 才能被端口映射访问，因此 `api` 服务默认显式设置 `VIDTRANS_ALLOW_INSECURE_BIND=true`；安全性由「宿主只发布到回环地址」保证。`worker` 不监听端口，Compose 将其 `VIDTRANS_HOST` 设为 `127.0.0.1`，不受该启动校验影响。要扩大监听范围（见 4.1 节），先设置登录哈希并把 `VIDTRANS_ALLOW_INSECURE_BIND` 改为 `false`。
 
 `.env` 中与原生不同的点：
 
-- `VIDTRANS_DATA_DIR`、`VIDTRANS_HOST`、`VIDTRANS_WEB_DIST_DIR` 由 Compose 固定为容器路径/地址，`.env` 中的同名值不会传入容器。
+- `VIDTRANS_DATA_DIR`、`VIDTRANS_HOST`、`VIDTRANS_WEB_DIST_DIR` 由 Compose 固定为容器路径/地址（`api` 的 host 为 `0.0.0.0`，`worker` 为 `127.0.0.1`，`VIDTRANS_WEB_DIST_DIR` 仅 `api` 需要），`.env` 中的同名值不会传入容器。
 - `.env.example` 里的 `VIDTRANS_AUTH_PASSWORD_HASH` 记得用单引号包裹哈希。
 - Compose 显式转发 `VIDTRANS_FFMPEG` / `VIDTRANS_FFPROBE`（默认为空，使用镜像内 `/usr/bin/ffmpeg`）、`VIDTRANS_ASS_FONT`、认证/密钥/限制/日志等变量；其他进程级变量需要自行加到 `docker-compose.yml` 的 `environment`。
 
@@ -150,6 +150,14 @@ docker build -t vidtrans:local .
 docker run --rm -p 127.0.0.1:8080:8080 -v vidtrans-data:/data \
   -e VIDTRANS_ALLOW_INSECURE_BIND=true vidtrans:local
 ```
+
+镜像默认 `VIDTRANS_HOST=0.0.0.0`，因此任何加载 Settings 的命令（`serve`、`worker`、`check`）直接运行时都需要显式允许非回环绑定，或把 host 设为 `127.0.0.1`。容器内自检示例：
+
+```bash
+docker run --rm -e VIDTRANS_ALLOW_INSECURE_BIND=true vidtrans:local vidtrans check
+```
+
+直接用 `docker run` 运行 `vidtrans worker` 时请加 `--no-healthcheck`：镜像级 `HEALTHCHECK` 探测的是 API 端口，worker 不提供 HTTP，否则容器会一直显示 unhealthy（Compose 已为 `worker` 关闭健康检查）。
 
 在容器内生成密码哈希：
 
@@ -223,15 +231,15 @@ video.example.com {
 - **保留 Host、传递 `X-Forwarded-Proto`**：应用的状态变更请求会校验 `Origin` / `Referer` 与 `Host` 同源（CSRF 防护）；不一致返回 403 `csrf_rejected`。登录 Cookie 的 `Secure` 标志取决于应用看到的请求协议。
 - **Uvicorn 代理信任**：uvicorn 默认只信任来自 `127.0.0.1` 的 `X-Forwarded-*`。通过 Docker 端口映射进入容器的请求源地址是 Docker 桥接网关而非 `127.0.0.1`，因此容器部署在 TLS 反向代理后面时，设置 `FORWARDED_ALLOW_IPS=*`（Compose 已转发该变量；端口仅回环，可信）或宿主机 Docker 桥接地址，`X-Forwarded-Proto: https` 才会被采纳，会话 Cookie 才会带 `Secure`。原生部署且代理在同机时默认值即可。
 - **SSE 与产物下载**：任务进度使用 Server-Sent Events，代理需关闭响应缓冲并放宽读超时；产物下载支持 Range，nginx 默认透传。
-- **内置登录**：设置 `VIDTRANS_AUTH_PASSWORD_HASH` 后，登录页输入密码；`/api/v1/health` 与登录接口公开，其余业务接口、SSE、产物下载均要求会话 Cookie。
-- **代理认证模式**：设置 `VIDTRANS_TRUST_PROXY_AUTH=true` 后，应用接受来自 `127.0.0.1` / `::1` 且带 `X-Forwarded-User` 的请求作为已认证。反向代理必须完成登录、**剥离客户端传入的 `X-Forwarded-User`**，并只在回环地址转发到应用。注意 Docker 默认桥接网络下应用看到的来源是 Docker 网关而非 `127.0.0.1`，因此该模式在容器里不可用（除非改用 host 网络并自行做好防火墙）；容器部署请优先使用内置登录。
+- **内置登录**：设置 `VIDTRANS_AUTH_PASSWORD_HASH` 后，登录页输入密码；`/api/v1/health`、登录状态与登录接口公开，其余业务接口、SSE、产物下载均要求会话 Cookie（代理认证模式下也可用 `X-Forwarded-User`）。
+- **代理认证模式**：设置 `VIDTRANS_TRUST_PROXY_AUTH=true` 后（可不设置 `VIDTRANS_AUTH_PASSWORD_HASH`；两者都设置时任一方式通过即可），应用接受来自 `127.0.0.1` / `::1` 且带 `X-Forwarded-User` 的请求作为已认证；非回环来源即使带该请求头也不会被当作代理认证（没有有效会话 Cookie 时返回 401）。仅代理认证模式下密码登录接口返回 `proxy_auth_required`，客户端必须经反向代理携带 `X-Forwarded-User` 访问，否则页面/接口会收到 401。反向代理必须完成登录、**剥离客户端传入的 `X-Forwarded-User`**，并只在回环地址转发到应用。注意 Docker 默认桥接网络下应用看到的来源是 Docker 网关而非 `127.0.0.1`，因此该模式在容器里不可用（除非改用 host 网络并自行做好防火墙）；容器部署请优先使用内置登录。
 - 反向代理不要暴露额外的管理端口；只代理 HTTP，不要直接暴露 worker 或 Docker API。
 
 ### 4.1 对局域网开放
 
 两种做法：
 
-1. **推荐**：反向代理 + HTTPS（保持端口 `127.0.0.1` 发布，由代理对外），并按 4 节设置登录/代理认证。
+1. **推荐**：反向代理 + HTTPS（保持端口 `127.0.0.1` 发布，由代理对外），并按本节设置登录/代理认证。
 2. 直接发布端口：把 `docker-compose.yml` 的 `ports` 改为 `"8080:8080"`，在 `.env` 设置 `VIDTRANS_AUTH_PASSWORD_HASH`，并把 `VIDTRANS_ALLOW_INSECURE_BIND` 设为 `false`（有认证即可通过启动校验）。没有 HTTPS 时 Cookie 不带 Secure；请自行评估局域网风险。绝不建议在无认证的情况下把端口暴露到公网。
 
 ## 5. 数据、备份与升级
@@ -327,11 +335,12 @@ docker compose up -d
 
 `.github/workflows/ci.yml` 包含：
 
-- 后端单元测试矩阵（Ubuntu / Windows / macOS，uv 0.13.7，Python 3.12）；
+- 后端单元测试矩阵（Ubuntu / Windows / macOS，uv 0.13.7，Python 3.12；Ubuntu 额外运行 `ruff check` 与 `mypy src`）；
 - 三平台 fake-provider 冒烟（真实 HTTP + worker，创建 / 取消 / 完成 / 产物下载，不依赖 ffmpeg 或网络）；
 - Linux ffmpeg 集成测试（安装 ffmpeg、`fonts-noto-cjk` 后跑全量 pytest）；
 - 环境自检包装脚本 `scripts/check_env.py`；
-- 前端 lint / test / build（pnpm 12 + Node 22）；
-- Compose 校验（`docker compose config` + 断言恰好一个 worker、API 为 `serve --no-worker`、端口只发布到 `127.0.0.1`）与 Docker 镜像构建。
+- 前端 lint / test / build（pnpm 12.18.0 + Node 22）；
+- Compose 校验（`docker compose config` + 断言恰好一个 worker、API 为 `serve --no-worker`、端口只发布到 `127.0.0.1`、worker 主机回环且健康检查关闭）与 Docker 镜像构建；
+- 镜像构建后在容器内运行 `vidtrans check`，验证 ffmpeg / libass / 字体 / yt-dlp 可用。
 
 本地无 Docker 守护进程时，至少用 YAML 解析验证 Compose 结构，并记录镜像未实际构建运行；完整校验以 CI 的 Docker 任务为准。
