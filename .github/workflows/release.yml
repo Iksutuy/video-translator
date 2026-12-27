@@ -126,9 +126,10 @@ jobs:
           - os: windows-latest
             platform: win
           # Must be an arm64 runner: PyInstaller cannot cross-compile the frozen
-          # backend and electron-builder targets arm64. macos-15 is the arm64
-          # standard runner label; the Intel runner is macos-15-intel.
-          - os: macos-15
+          # backend and electron-builder targets arm64. `macos-latest` currently
+          # maps to an arm64 runner (macOS 26); `macos-15` is also arm64 but has
+          # had long capacity queues. Never use `macos-15-intel` here.
+          - os: macos-latest
             platform: mac
     steps:
       - uses: actions/checkout@v4

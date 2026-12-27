@@ -545,8 +545,8 @@ def test_release_workflow_validate_gates_then_builds() -> None:
     matrix = build["strategy"]["matrix"]["include"]
     assert isinstance(matrix, list)
     mac_platforms = [entry for entry in matrix if entry["platform"] == "mac"]
-    assert [entry["os"] for entry in mac_platforms] == ["macos-15"]
-    assert all(entry["os"] != "macos-latest" for entry in matrix)
+    assert [entry["os"] for entry in mac_platforms] == ["macos-latest"]
+    assert all(entry["os"] != "macos-15-intel" for entry in matrix)
 
     build_commands = _step_commands(build)
     assert "scripts/verify_desktop_bundle.py --platform" in build_commands

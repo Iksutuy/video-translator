@@ -47,7 +47,7 @@ uv run python scripts/check_release_version.py
 | Job | Runner | 作用 / 门禁 |
 | --- | --- | --- |
 | `validate` | ubuntu-latest | 先跑全部校验，任一失败则后续构建不启动 |
-| `build-desktop` | `ubuntu-latest` / `windows-latest` / `macos-15`（arm64） | 三平台构建，产物校验与校验和生成 |
+| `build-desktop` | `ubuntu-latest` / `windows-latest` / `macos-latest`（当前 arm64） | 三平台构建，产物校验与校验和生成 |
 | `publish` | ubuntu-latest | 仅 `push` 标签 `v*` 时发布 GitHub Release |
 
 `validate` 包含：
@@ -66,7 +66,7 @@ uv run python scripts/check_release_version.py
 3. Linux 额外运行 Xvfb 下的 Electron 冒烟（`desktop/release/linux-unpacked/video-translator`，检查后端日志中的 `Uvicorn running`、`/api/v1/health`、`/api/v1/options`）。
 4. 上传该平台安装包、归档、`.blockmap`、`latest*.yml` 与校验和文件。
 
-macOS 构建必须使用 **arm64** runner（固定 `macos-15`，不要用 `macos-latest` 或 `macos-15-intel`）：PyInstaller 不能交叉编译冻结后端，`desktop/electron-builder.yml` 也只构建 arm64 产物。
+macOS 构建必须使用 **arm64** runner（当前 `macos-latest` 映射到 arm64；`macos-15` 也是 arm64，但队列可能更长；绝不能用 `macos-15-intel`）。PyInstaller 不能交叉编译冻结后端，`desktop/electron-builder.yml` 也只构建 arm64 产物。
 
 `publish` 门禁：
 
