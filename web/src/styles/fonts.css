@@ -1,0 +1,6 @@
+/* Self-hosted Latin fonts (all OFL licensed, license files ship in the packages).
+ * CJK text falls back to the system stack declared in the typography tokens
+ * (`--font-display`, `--font-body`, `--font-mono`), so no large CJK font is bundled. */
+@import "@fontsource/archivo-black/400.css";
+@import "@fontsource-variable/space-grotesk/index.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";

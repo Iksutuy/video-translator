@@ -1,0 +1,257 @@
+@import "tailwindcss";
+@import "./fonts.css";
+@import "./tokens.css";
+
+/* ---------------------------------------------------------------------------
+ * Tailwind theme mapping.
+ * Every utility below resolves to a CSS custom property from tokens.css, so
+ * components only use semantic classes (bg-primary, border-pop-line, ...).
+ * The `pop-` prefixes keep Typography token names (--font-display,
+ * --text-display, --leading-*) from colliding with Tailwind's own theme keys.
+ * ------------------------------------------------------------------------- */
+@theme inline {
+  /* Material 3 colour roles */
+  --color-background: var(--md-sys-color-background);
+  --color-on-background: var(--md-sys-color-on-background);
+  --color-surface: var(--md-sys-color-surface);
+  --color-surface-dim: var(--md-sys-color-surface-dim);
+  --color-surface-bright: var(--md-sys-color-surface-bright);
+  --color-surface-container-lowest: var(--md-sys-color-surface-container-lowest);
+  --color-surface-container-low: var(--md-sys-color-surface-container-low);
+  --color-surface-container: var(--md-sys-color-surface-container);
+  --color-surface-container-high: var(--md-sys-color-surface-container-high);
+  --color-surface-container-highest: var(--md-sys-color-surface-container-highest);
+  --color-on-surface: var(--md-sys-color-on-surface);
+  --color-surface-variant: var(--md-sys-color-surface-variant);
+  --color-on-surface-variant: var(--md-sys-color-on-surface-variant);
+  --color-outline: var(--md-sys-color-outline);
+  --color-outline-variant: var(--md-sys-color-outline-variant);
+  --color-inverse-surface: var(--md-sys-color-inverse-surface);
+  --color-inverse-on-surface: var(--md-sys-color-inverse-on-surface);
+  --color-shadow: var(--md-sys-color-shadow);
+  --color-scrim: var(--md-sys-color-scrim);
+  --color-surface-tint: var(--md-sys-color-surface-tint);
+  --color-primary: var(--md-sys-color-primary);
+  --color-primary-dim: var(--md-sys-color-primary-dim);
+  --color-on-primary: var(--md-sys-color-on-primary);
+  --color-primary-container: var(--md-sys-color-primary-container);
+  --color-on-primary-container: var(--md-sys-color-on-primary-container);
+  --color-inverse-primary: var(--md-sys-color-inverse-primary);
+  --color-primary-fixed: var(--md-sys-color-primary-fixed);
+  --color-primary-fixed-dim: var(--md-sys-color-primary-fixed-dim);
+  --color-on-primary-fixed: var(--md-sys-color-on-primary-fixed);
+  --color-on-primary-fixed-variant: var(--md-sys-color-on-primary-fixed-variant);
+  --color-secondary: var(--md-sys-color-secondary);
+  --color-secondary-dim: var(--md-sys-color-secondary-dim);
+  --color-on-secondary: var(--md-sys-color-on-secondary);
+  --color-secondary-container: var(--md-sys-color-secondary-container);
+  --color-on-secondary-container: var(--md-sys-color-on-secondary-container);
+  --color-secondary-fixed: var(--md-sys-color-secondary-fixed);
+  --color-secondary-fixed-dim: var(--md-sys-color-secondary-fixed-dim);
+  --color-on-secondary-fixed: var(--md-sys-color-on-secondary-fixed);
+  --color-on-secondary-fixed-variant: var(--md-sys-color-on-secondary-fixed-variant);
+  --color-tertiary: var(--md-sys-color-tertiary);
+  --color-tertiary-dim: var(--md-sys-color-tertiary-dim);
+  --color-on-tertiary: var(--md-sys-color-on-tertiary);
+  --color-tertiary-container: var(--md-sys-color-tertiary-container);
+  --color-on-tertiary-container: var(--md-sys-color-on-tertiary-container);
+  --color-tertiary-fixed: var(--md-sys-color-tertiary-fixed);
+  --color-tertiary-fixed-dim: var(--md-sys-color-tertiary-fixed-dim);
+  --color-on-tertiary-fixed: var(--md-sys-color-on-tertiary-fixed);
+  --color-on-tertiary-fixed-variant: var(--md-sys-color-on-tertiary-fixed-variant);
+  --color-error: var(--md-sys-color-error);
+  --color-error-dim: var(--md-sys-color-error-dim);
+  --color-on-error: var(--md-sys-color-on-error);
+  --color-error-container: var(--md-sys-color-error-container);
+  --color-on-error-container: var(--md-sys-color-on-error-container);
+
+  /* Custom semantic colours */
+  --color-success: var(--md-sys-color-success);
+  --color-on-success: var(--md-sys-color-on-success);
+  --color-success-container: var(--md-sys-color-success-container);
+  --color-on-success-container: var(--md-sys-color-on-success-container);
+  --color-warning: var(--md-sys-color-warning);
+  --color-on-warning: var(--md-sys-color-on-warning);
+  --color-warning-container: var(--md-sys-color-warning-container);
+  --color-on-warning-container: var(--md-sys-color-on-warning-container);
+
+  /* Pop brand colours */
+  --color-pop-ink: var(--pop-ink);
+  --color-pop-paper: var(--pop-paper);
+  --color-pop-pink: var(--pop-pink);
+  --color-pop-cyan: var(--pop-cyan);
+  --color-pop-yellow: var(--pop-yellow);
+  --color-pop-red: var(--pop-red);
+  --color-on-pop-ink: var(--on-pop-ink);
+  --color-on-pop-paper: var(--on-pop-paper);
+  --color-on-pop-pink: var(--on-pop-pink);
+  --color-on-pop-cyan: var(--on-pop-cyan);
+  --color-on-pop-yellow: var(--on-pop-yellow);
+  --color-on-pop-red: var(--on-pop-red);
+  /* Pop line is an effect token but is also used as a border colour. */
+  --color-pop-line: var(--pop-line);
+
+  /* Typography */
+  --font-pop-display: var(--font-display);
+  --font-pop-body: var(--font-body);
+  --font-pop-mono: var(--font-mono);
+  --text-pop-display: var(--text-display);
+  --text-pop-headline: var(--text-headline);
+  --text-pop-title: var(--text-title);
+  --text-pop-body: var(--text-body);
+  --text-pop-label: var(--text-label);
+  --text-pop-caption: var(--text-caption);
+  --text-pop-display--line-height: var(--leading-tight);
+  --text-pop-headline--line-height: var(--leading-tight);
+  --text-pop-title--line-height: var(--leading-tight);
+  --text-pop-body--line-height: var(--leading-normal);
+  --text-pop-label--line-height: var(--leading-normal);
+  --text-pop-caption--line-height: var(--leading-normal);
+  --leading-pop-tight: var(--leading-tight);
+  --leading-pop-normal: var(--leading-normal);
+
+  /* Shape */
+  --radius-pop-xs: var(--shape-xs);
+  --radius-pop-sm: var(--shape-sm);
+  --radius-pop-md: var(--shape-md);
+  --radius-pop-lg: var(--shape-lg);
+  --radius-pop-xl: var(--shape-xl);
+  --radius-pop-full: var(--shape-full);
+  --radius-field: var(--shape-md);
+  --radius-card: var(--shape-lg);
+  --radius-pill: var(--shape-full);
+
+  /* Pop hard shadows */
+  --shadow-pop: var(--pop-shadow-x) var(--pop-shadow-y) 0 var(--pop-shadow-color);
+  --shadow-pop-card: var(--pop-card-shadow-x) var(--pop-card-shadow-y) 0 var(--pop-shadow-color);
+  --shadow-pop-press: calc(var(--pop-shadow-x) - 2px) calc(var(--pop-shadow-y) - 2px) 0 var(--pop-shadow-color);
+}
+
+/* Focus ring and a few derived metrics. The visible ring is 3px secondary with
+ * a 2px offset (pop-line-width + 1px, shape-xs / 2). */
+:root {
+  --focus-ring-width: calc(var(--pop-line-width) + 1px);
+  --focus-ring-offset: calc(var(--shape-xs) / 2);
+}
+
+@layer base {
+  html {
+    background-color: var(--md-sys-color-surface);
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  html[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  html[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme]) {
+      color-scheme: dark;
+    }
+  }
+
+  body {
+    min-height: 100dvh;
+    margin: 0;
+    background-color: var(--md-sys-color-surface);
+    color: var(--md-sys-color-on-surface);
+    font-family: var(--font-body);
+    font-size: var(--text-body);
+    line-height: var(--leading-normal);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    line-height: var(--leading-tight);
+  }
+
+  /* Interactive controls always get a visible 3px secondary ring with 2px offset. */
+  :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: var(--focus-ring-width) solid var(--md-sys-color-secondary);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* Ben-Day halftone field: only for hero panels, empty states and progress backdrops. */
+  .pop-halftone {
+    background-image: radial-gradient(var(--pop-dot-color) var(--pop-dot-size), transparent var(--pop-dot-size));
+    background-size: var(--pop-dot-gap) var(--pop-dot-gap);
+  }
+
+  /* Modal backdrop based on the scrim token. */
+  .pop-scrim {
+    background-color: color-mix(in srgb, var(--md-sys-color-scrim) 60%, transparent);
+  }
+
+  /* Animated barber-pole stripes layered over a progress fill via ::after. */
+  .pop-stripes-overlay::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(
+      45deg,
+      var(--pop-dot-color) 25%,
+      transparent 25%,
+      transparent 50%,
+      var(--pop-dot-color) 50%,
+      var(--pop-dot-color) 75%,
+      transparent 75%,
+      transparent
+    );
+    background-size: var(--pop-dot-gap) var(--pop-dot-gap);
+  }
+
+  .pop-stripes-active::after {
+    animation: pop-stripes-move 0.8s linear infinite;
+  }
+
+  .pop-skeleton {
+    animation: pop-skeleton-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes pop-stripes-move {
+  from {
+    background-position: var(--pop-dot-gap) 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@keyframes pop-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}

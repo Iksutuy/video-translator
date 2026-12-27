@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="视频翻译一条龙工具：粘贴 YouTube 或哔哩哔哩链接，一键完成字幕、翻译、配音与压制。" />
+    <title>译制台 · Video Translator</title>
+    <script>
+      // Apply an explicit stored theme before first paint to avoid a flash.
+      // "system" (or no value) leaves the data-theme attribute unset so the
+      // prefers-color-scheme fallback in tokens.css takes effect.
+      (function () {
+        try {
+          var stored = window.localStorage.getItem("vidtrans.theme");
+          if (stored === "light" || stored === "dark") {
+            document.documentElement.setAttribute("data-theme", stored);
+          }
+        } catch (error) {
+          /* storage unavailable: fall back to system preference */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>译制台需要启用 JavaScript 才能运行。</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
