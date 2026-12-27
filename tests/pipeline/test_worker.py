@@ -1,0 +1,76 @@
+"""Worker loop and heartbeat tests."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+from tests.fakes import FakeBackend
+from vidtrans.domain.options import TaskOptions
+from vidtrans.infra.queue import TaskQueue
+from vidtrans.infra.repository import SettingsRepository, TaskRepository
+from vidtrans.infra.secrets import SecretStore
+from vidtrans.services.settings_service import SettingsService
+from vidtrans.worker import HeartbeatThread, WorkerLoop
+
+
+def make_services(session_factory, settings):
+    repo = TaskRepository(session_factory)
+    queue = TaskQueue(repo, stale_after_s=180)
+    settings_service = SettingsService(
+        SettingsRepository(session_factory, SecretStore(settings.resolve_secret_key())),
+        settings,
+    )
+    return repo, queue, settings_service
+
+
+def test_worker_run_once(session_factory, settings) -> None:
+    repo, queue, settings_service = make_services(session_factory, settings)
+    worker = WorkerLoop(
+        settings=settings,
+        repository=repo,
+        queue=queue,
+        backend=FakeBackend(),
+        settings_service=settings_service,
+        poll_interval_s=0.01,
+    )
+    assert worker.run_once() is None
+    repo.create_task("https://youtu.be/x", "youtube", TaskOptions())
+    final = worker.run_once()
+    assert final and final.status.value == "succeeded"
+
+
+def test_heartbeat_thread_renews_lease(session_factory, settings) -> None:
+    repo, queue, _ = make_services(session_factory, settings)
+    task = repo.create_task("https://youtu.be/x", "youtube", TaskOptions())
+    claimed = queue.claim("worker-1")
+    assert claimed
+    initial = repo.require_task(task.id).heartbeat_at
+    heartbeat = HeartbeatThread(repo, task.id, "worker-1", 0.03)
+    heartbeat.start()
+    try:
+        time.sleep(0.15)
+    finally:
+        heartbeat.stop()
+    renewed = repo.require_task(task.id).heartbeat_at
+    assert renewed and initial and renewed >= initial
+    assert renewed > initial
+
+
+def test_worker_stops_polling(session_factory, settings) -> None:
+    repo, queue, settings_service = make_services(session_factory, settings)
+    worker = WorkerLoop(
+        settings=settings,
+        repository=repo,
+        queue=queue,
+        backend=FakeBackend(),
+        settings_service=settings_service,
+        poll_interval_s=0.01,
+    )
+    stop = threading.Event()
+    thread = threading.Thread(target=worker.run_forever, args=(stop,), daemon=True)
+    thread.start()
+    time.sleep(0.1)
+    stop.set()
+    thread.join(timeout=2)
+    assert not thread.is_alive()

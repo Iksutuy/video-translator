@@ -30,6 +30,14 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def _utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 def _loads(value: str | None, default: Any) -> Any:
     if not value:
         return default
@@ -59,13 +67,13 @@ def _task_record(row: TaskRow) -> TaskRecord:
         error_message=row.error_message,
         cancel_requested=row.cancel_requested,
         worker_id=row.worker_id,
-        heartbeat_at=row.heartbeat_at,
+        heartbeat_at=_utc(row.heartbeat_at),
         attempt=row.attempt,
         artifacts=_loads(row.artifacts_json, {}),
         result=_loads(row.result_json, {}),
-        created_at=row.created_at,
-        started_at=row.started_at,
-        finished_at=row.finished_at,
+        created_at=_utc(row.created_at) or row.created_at,
+        started_at=_utc(row.started_at),
+        finished_at=_utc(row.finished_at),
     )
 
 
@@ -76,8 +84,8 @@ def _stage_record(row: TaskStageRow) -> StageRecord:
         status=StageStatus(row.status),
         progress=row.progress,
         message=row.message,
-        started_at=row.started_at,
-        finished_at=row.finished_at,
+        started_at=_utc(row.started_at),
+        finished_at=_utc(row.finished_at),
     )
 
 
@@ -326,6 +334,20 @@ class TaskRepository:
                 task.finished_at = now
             elif task.status == TaskStatus.RUNNING.value:
                 task.cancel_requested = True
+            session.flush()
+            return _task_record(task)
+
+    def mark_cancelled(self, task_id: str) -> TaskRecord:
+        """Finalise a running task as cancelled after the worker stops."""
+
+        now = self._clock()
+        with self._session_factory() as session, session.begin():
+            task = session.get(TaskRow, task_id)
+            if task is None:
+                raise NotFoundError(f"task not found: {task_id}")
+            task.status = TaskStatus.CANCELLED.value
+            task.cancel_requested = False
+            task.finished_at = now
             session.flush()
             return _task_record(task)
 

@@ -158,6 +158,22 @@ class SettingsService:
             current = current.setdefault(part, {})
         current[path[-1]] = value
 
+    def secret_values(self) -> list[str]:
+        """Return all configured secret values for log redaction."""
+
+        values: list[str] = []
+        for name, paths in SECRET_PATHS.items():
+            config = self.get_provider(name)
+            for path in paths:
+                value = self._get_path(config, path)
+                if isinstance(value, str) and value:
+                    values.append(value)
+        for site in COOKIE_SITES:
+            cookie = self.get_cookie_text(site)
+            if cookie:
+                values.append(cookie)
+        return values
+
     def get_cookie_text(self, site: str) -> str | None:
         """Return decrypted cookie text for a site."""
 
