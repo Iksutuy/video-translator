@@ -8,6 +8,7 @@
 - 下载 / 云 ASR / 翻译 / TTS / 上传均使用 fake provider 完成端到端与 API 测试；真实网络、真实凭据、GPU / NVENC / VideoToolbox、真实桶 / WebDAV 均**未验证**。
 - 本机可用 CJK 字体仅为 WenQuanYi Zen Hei / DejaVu，未安装 Noto Sans CJK；`VIDTRANS_ASS_FONT` 可指定已安装字体。
 - 无 Docker daemon：`docker compose` 未实际运行，仅做 YAML 解析校验。
+- 0.2.0 桌面发布版（本环境）：PyInstaller 冻结后端在 Linux 上构建成功并可执行 `--version` / `check` / `serve`（health、options、SPA `/`、`/history`）；Electron Linux 解包构建与 AppImage/tar.gz 构建成功（资源含 backend、web/dist、ffmpeg/ffprobe、图标/许可）；desktop 单元测试 8 passed、TypeScript 编译通过；ffmpeg-static 下载/校验路径在 Linux 实测通过。未验证：Windows / macOS 实际构建与运行、Electron 图形窗口显示（本环境缺少 GTK/ATK 桌面运行库）、代码签名/公证、真实云 Key / Cookie / GPU / S3 / WebDAV。
 
 ## 环境与能力
 

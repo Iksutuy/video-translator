@@ -7,6 +7,12 @@ Video Translator 把 YouTube / 哔哩哔哩链接变成带字幕的视频：粘�
 
 ## 1. 安装与启动
 
+### 桌面发布版（Windows / macOS / Linux，推荐）
+
+从 GitHub Release 下载对应平台产物（Windows `VideoTranslator-0.2.0-win-x64.exe` 或便携 zip；macOS arm64 dmg；Linux AppImage / tar.gz），安装或解压后直接运行。桌面版会启动内置后端与内置 ffmpeg，并打开 Pop Material 窗口，无需浏览器或单独安装依赖。数据目录在系统用户数据目录，日志在 `<userData>/logs/backend.log`。完整步骤、签名提示与故障排查见 [桌面版指南](desktop.md)。
+
+### 源码 / 浏览器
+
 按 [部署指南](deployment.md) 完成安装后，访问 `http://127.0.0.1:8080`。常用命令：
 
 ```bash

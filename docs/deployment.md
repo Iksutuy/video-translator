@@ -1,6 +1,8 @@
 # 部署指南
 
-本文覆盖 Video Translator 的两种部署方式：**原生运行**（推荐给有 GPU 的桌面）与 **Docker Compose**（推荐给 NAS / 服务器）。架构、接口与安全设计的完整说明见 [设计方案](design.md)，日常使用见 [用户指南](user-guide.md)。
+本文覆盖 Video Translator 的三种使用方式：**桌面发布版**（Windows/macOS/Linux，内置后端与 ffmpeg，见 [桌面版指南](desktop.md)）、**源码原生运行**（开发 / 有 GPU 的桌面）与 **Docker Compose**（NAS / 服务器）。架构、接口与安全设计的完整说明见 [设计方案](design.md)，日常使用见 [用户指南](user-guide.md)。
+
+> **Windows 普通用户**：优先下载 GitHub Release 的 `VideoTranslator-0.2.0-win-x64.exe` 或便携 zip；无需安装 Python/Node/ffmpeg，详见 [桌面版指南 §2](desktop.md#2-windows-使用)。以下 2–5 节是源码与服务器部署细节。
 
 - 单用户、单任务串行；同一时间只运行一个 worker（`vidtrans serve` 内嵌线程，或独立 `vidtrans worker`，二选一）。
 - 默认只监听 `127.0.0.1`；对局域网或公网开放前必须启用认证（或可信反向代理认证）。
