@@ -195,7 +195,7 @@ pnpm --dir desktop exec electron-builder --linux --publish never
 
 ## 7. 已验证范围
 
-- 本环境（Linux x64）：PyInstaller sidecar 构建并运行 `--version` / `check` / `serve`（health、options、SPA `/`、`/history`）；Electron 解包构建与最终 `VideoTranslator-0.2.0-linux-x86_64.AppImage`（371 MiB）/ `VideoTranslator-0.2.0-linux-x64.tar.gz`（413 MiB）构建成功；AppImage 内 `.desktop` 与 `video-translator.png` 存在，资源包含 backend、web/dist、ffmpeg/ffprobe、许可与图标；desktop 单元测试 32 passed（runtime 24 + main 8）、TypeScript 编译通过；`scripts/fetch_ffmpeg.py` 的 ffmpeg-static 下载/解压/校验路径在 Linux 实测通过（ffmpeg 7.0.2 + ffprobe 4.0.2，libass/libx264 校验通过）。
+- 本环境（Linux x64）：PyInstaller sidecar 构建并运行 `--version` / `check` / `serve`（health、options、SPA `/`、`/history`）；Electron 解包构建与最终 `VideoTranslator-0.2.0-linux-x86_64.AppImage`（371 MiB）/ `VideoTranslator-0.2.0-linux-x64.tar.gz`（414 MiB）构建成功；AppImage 内 `.desktop` 与 `video-translator.png` 存在，资源包含 backend、web/dist、ffmpeg/ffprobe、许可与图标；desktop 单元测试 32 passed（runtime 24 + main 8）、TypeScript 编译通过；`scripts/fetch_ffmpeg.py` 的 ffmpeg-static 下载/解压/校验路径在 Linux 实测通过（ffmpeg 7.0.2 + ffprobe 4.0.2，libass/libx264 校验通过）。
 - **打包 AppImage 的 Xvfb 冒烟（Linux）**：在临时 GTK/ATK 运行库环境下启动 AppImage；Electron 主进程成功启动内置 frozen backend，日志显示 `Uvicorn running`、`GET /api/v1/health 200`、`GET / 200`、前端 JS/CSS/字体资源 200、`GET /api/v1/auth/status 200`、`GET /api/v1/options 200`；窗口进程在 20 秒超时内保持运行，退出后无孤儿后端进程。该测试未截屏、未做人工视觉检查。
 - 未验证：Windows / macOS 构建与运行（由 GitHub Actions release 工作流首次执行；本环境无对应工具链）、GitHub Actions 云端发布流程（validate / build / verify / checksums / publish 尚未在 GitHub 运行器执行）、真实桌面视觉验收 / 三视口截图、代码签名/公证、真实云 Key / Cookie / GPU / S3 / WebDAV。
 - 因此打 `v0.2.0` 标签前，建议先手动触发 `workflow_dispatch` 跑完整 `validate` + 三平台构建（只构建，不发布），确认产物与校验和后再推送标签发布。
