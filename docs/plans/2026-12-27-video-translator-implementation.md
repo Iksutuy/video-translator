@@ -10,6 +10,8 @@
 
 **规格：** [设计方案](../design.md) · **UI 规格：** [Pop Material](../ui-design.md) · **色值：** [ui-tokens.json](../ui-tokens.json)
 
+> **执行状态（2026-12-27）：** Task 1–15 均已实现。验证证据：后端 `415 passed`（含 ffmpeg 7.0.2 集成与 fake-provider 真实 HTTP e2e）、`ruff` / `mypy src` 通过；前端 `pnpm lint`、`pnpm test --run`（173 tests）、`pnpm build` 通过；`vidtrans check` 退出码 0、原生 `vidtrans serve` 经 curl 验证 health/options/SPA。未执行项：Docker 镜像构建与 Compose 运行（无 Docker daemon；Compose YAML 已解析校验）、GitHub Actions 云端运行、真实浏览器截图、真实云 Key / Cookie / GPU / NVENC / VideoToolbox / S3 / WebDAV；Phase 0 项目在 `docs/spikes.md` 保留“待测”，不得视为已验证。本地 ASR 模型选择已通过 `TaskOptions.asr_model` 接线；`max_height` 已在下载格式选择中生效。
+
 ## 全局约束
 
 - **跨平台**：Windows 10/11 x64、macOS 13+、Linux x86_64；使用 `pathlib`、`sys.executable`、UTF-8、`shell=False`；进程树取消用 `psutil`；不依赖 POSIX-only API；文件名清洗覆盖 Windows 保留名、结尾空格 / 点、Unicode 归一化；字体探测不得依赖 POSIX-only 的 `fc-list`。

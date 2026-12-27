@@ -1,56 +1,171 @@
 # Video Translator
 
-> **状态：设计方案与实现计划已评审通过（2026-12-27），进入 MVP 实现阶段。**
+> **状态（2026-12-27）：MVP 已实现并通过 fake-provider 端到端测试；真实云 Key / Cookie / GPU 验收与 Phase 0 尚未在本环境执行。**
 
 把 YouTube / 哔哩哔哩链接变成带字幕的视频：
 
 **粘贴链接 → 选择选项 → 下载 → 平台字幕或云 ASR → LLM 翻译 →（可选）云 TTS 配音 → 硬字幕压制 → 上传到本地目录 / WebDAV / S3。**
 
-## 目标
+## 功能
 
-- 一个网页完成全流程，不需要手工拼接 yt-dlp、Whisper、翻译器、TTS、ffmpeg 和网盘工具。
-- **跨平台**：Windows 10/11、macOS 13+、Linux 原生运行；Docker Compose 可选。
-- **云优先**：字幕翻译、ASR/VTT、TTS 默认使用云平台；本地模型为可选后备。
-- **本地 GPU 可选**：有 NVIDIA CUDA 时加速 faster-whisper；ffmpeg 可选 NVENC / VideoToolbox 编码（QSV / AMF / VAAPI 后续）；无 GPU 时云 ASR + CPU 编码完整可用。
-- 优先复用平台已有字幕（人工字幕优先），没有字幕时再走 ASR。
-- 翻译由 OpenAI 兼容 LLM 完成，支持术语表、上下文、JSON 校验与缓存。
-- 硬字幕烧录进视频，同时保留可下载的 SRT / VTT；可选软字幕快速路径。
-- 可选云 TTS 配音：替换原声或混合原声；默认关闭。
-- **Pop Material 前端**：波普风格 + Material 3 语义配色，light / dark，WCAG AA 对比度。
-- 上传后端可插拔：本地目录、S3 兼容存储、WebDAV。
+- **一条龙流水线**：解析 → 下载 → 字幕（平台字幕 / 云 ASR / 本地 GPU 或 CPU ASR）→ 翻译 → 可选配音 → 硬字幕或软字幕 → 上传；SQLite 持久队列支持心跳、重试时跳过已完成阶段、取消与进度。
+- **跨平台**：Windows 10/11、macOS 13+、Linux 原生运行；Docker Compose 可选。硬件编码仅使用 `libx264`（默认）、`h264_nvenc`、`h264_videotoolbox`；QSV / AMF / VAAPI 后续。
+- **云优先**：平台人工字幕 → 平台自动字幕 → 云 ASR → 本地 GPU → 本地 CPU；翻译与 TTS 使用 OpenAI 兼容 API。本地 GPU 是可选加速，不是启动前提。
+- **翻译**：OpenAI 兼容 Chat Completions，术语表、上下文、JSON 校验、逐条缓存；译文按显示限制自动拆条 / 重排。
+- **TTS 配音（默认关闭）**：OpenAI 兼容 `/audio/speech`；支持 `replace` 替换原声 / `mix` 混合原声；按 cue 边界分块，`atempo` 限速、重叠警告与元数据。开启但未配置时在 prepare 阶段失败。
+- **上传**：本地目录、S3 兼容存储（boto3）、WebDAV（webdav4）；SSRF 校验 URL 与短链跳转、DNS 公网检查；Cookie 加密存储。
+- **前端 Pop Material**：波普风格 + Material 3 语义令牌（唯一来源 `docs/ui-tokens.json`），light / dark，显式主题覆盖与系统偏好兜底，WCAG AA 对比度，`prefers-reduced-motion`；首页、任务详情（SSE）、历史、设置四个页面。
+- **安全**：可选单用户 Argon2id 登录、签名 HttpOnly Session Cookie、同源 CSRF 检查；非回环监听必须配置认证或显式 opt-in；日志对密钥 / Cookie 脱敏。
 - 单用户、单任务串行；适合个人电脑、家用 PC / NAS。
 
 ## 技术栈
 
 | 层 | 选型 |
 | --- | --- |
-| 后端 | Python 3.12+、FastAPI、Pydantic v2、SQLAlchemy 2、SQLite、Alembic |
-| 任务执行 | 持久 SQLite 队列 + worker（`vidtrans serve` 线程或独立进程），无 Redis |
+| 后端 | Python 3.12+、FastAPI、Pydantic v2、SQLAlchemy 2、SQLite（WAL）、Alembic |
+| 任务执行 | 持久 SQLite 队列 + worker（`vidtrans serve` 内嵌线程或独立 `vidtrans worker`），无 Redis |
 | 下载 | yt-dlp（Python 模块）+ Cookie 管理 |
-| ASR | 云 ASR（OpenAI 兼容）优先、faster-whisper（CPU 或 CUDA）、平台字幕 |
-| 翻译 | OpenAI 兼容 Chat Completions（DeepSeek / OpenRouter / Ollama 等） |
-| TTS | OpenAI 兼容 `/audio/speech`（可选，默认关闭） |
-| 媒体处理 | ffmpeg / ffprobe / libass；可选 GPU 编码 |
+| ASR | 平台字幕、OpenAI 兼容云 ASR、faster-whisper（CPU / CUDA） |
+| 翻译 / TTS | OpenAI 兼容 Chat Completions / `/audio/speech` |
+| 媒体处理 | ffmpeg / ffprobe / libass；可选 NVENC / VideoToolbox |
 | 上传 | 本地目录、boto3（S3）、webdav4（WebDAV） |
-| 前端 | React + TypeScript + Vite + Tailwind CSS + TanStack Query；自建 Pop Material 组件 |
-| 部署 | 原生 `uv` 启动；可选 Docker Compose |
+| 前端 | React + TypeScript + Vite + Tailwind CSS + React Router；自建 Pop Material 组件 |
+| 部署 | 原生 `uv`；可选 Docker Compose（api + 单个 worker） |
 
 ## 文档
 
 - [设计方案](docs/design.md)：可行性、架构、数据流、接口、风险与取舍
-- [Pop Material 视觉规范](docs/ui-design.md)：波普风格 + Material 3 配色、字体、组件、无障碍
-- [色值令牌](docs/ui-tokens.json)：light / dark 的 M3 角色与 pop 品牌色
-- [实施计划](docs/plans/2026-12-27-video-translator-implementation.md)：Phase 0 验证项与逐任务 TDD 计划
-- [Phase 0 实测记录](docs/spikes.md)：待执行
+- [Pop Material 视觉规范](docs/ui-design.md) 与 [色值令牌](docs/ui-tokens.json)
+- [实施计划](docs/plans/2026-12-27-video-translator-implementation.md) 与 [Phase 0 实测记录](docs/spikes.md)
+- [部署指南](docs/deployment.md) 与 [用户指南](docs/user-guide.md)
+- 本地实现索引（不进入 Git）：`docs/local/api-index.md`、`docs/local/changes.md`
 
-## 当前阶段
+## 快速开始（原生）
 
-1. **Phase 0（待执行，需要真实环境 / Key）**：在目标机器实测下载、云/本地 ASR、翻译、TTS、硬字幕/硬件编码与上传。
-2. **Phase 1（进行中）**：实现 MVP（后端、流水线、Pop Material 前端、跨平台启动与可选 Docker）；缺失真实 Key 的部分用 fake provider 测试并标记未验证。
-3. **Phase 2（未开始）**：双语字幕、字幕编辑器、播放列表、多用户、QSV/AMF/VAAPI、语音克隆等。
+前置：Python 3.12+、[uv](https://docs.astral.sh/uv/)、Node 22+（Vite 8 要求 ≥22.12）与 pnpm 12、带 libass 的 ffmpeg / ffprobe；如需本地 ASR 或 GPU，额外安装对应依赖（见部署指南）。
 
-构建、运行、测试和配置说明将在 MVP 实现时补齐；当前命令以计划文档为准。
+```bash
+# 1. 后端依赖
+uv sync
+
+# 2. 构建前端（产物在 web/dist，后端会自动托管）
+pnpm --dir web install
+pnpm --dir web build
+
+# 3. 启动（默认 API + 内嵌 worker）
+uv run vidtrans serve
+# 打开 http://127.0.0.1:8080
+```
+
+- 只启动 API（worker 单独运行，Docker Compose 即此模式）：`uv run vidtrans serve --no-worker`，另开终端 `uv run vidtrans worker`。
+- 指定 ffmpeg / 数据目录 / 端口：
+
+```bash
+VIDTRANS_FFMPEG=/path/to/ffmpeg VIDTRANS_FFPROBE=/path/to/ffprobe \
+VIDTRANS_DATA_DIR=./data uv run vidtrans serve --port 8080
+```
+
+- 环境无 ffmpeg 时可用项目内的静态构建（本机开发路径）：`PATH="/root/Projects/.tools/ffmpeg:$PATH"`。
+- 首次启动后在网页「设置」中填写 LLM / 云 ASR / 云 TTS / 上传配置；YouTube / Bilibili 登录 Cookie 也在设置页上传（Netscape 格式 `cookies.txt`）。
+
+### Docker Compose（可选）
+
+```bash
+docker compose up --build
+# 打开 http://127.0.0.1:8080
+```
+
+Compose 中 `api` 使用 `vidtrans serve --no-worker`，`worker` 使用 `vidtrans worker`，只有一个 worker；数据通过卷持久化。默认只发布到 `127.0.0.1`。GPU / 反向代理 / HTTPS 说明见 [部署指南](docs/deployment.md)。
+
+## 配置
+
+环境变量前缀 `VIDTRANS_`；也可写 `.env`。完整 provider 与 Cookie 配置通过网页设置页写入 SQLite（密钥加密保存、接口脱敏）。
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `VIDTRANS_DATA_DIR` | `./data` | SQLite、workdir、缓存、日志、本地输出根目录 |
+| `VIDTRANS_DATABASE_URL` | 从 data dir 推导 | 自定义 SQLAlchemy URL |
+| `VIDTRANS_SECRET_KEY` | 自动生成到 `data/secret.key` | Fernet 密钥，用于加密 provider 密钥与 Cookie |
+| `VIDTRANS_REQUIRE_SECRET_KEY` | `false` | 生产环境可设 `true` 强制显式提供密钥 |
+| `VIDTRANS_HOST` / `VIDTRANS_PORT` | `127.0.0.1` / `8080` | 监听地址与端口 |
+| `VIDTRANS_AUTH_PASSWORD_HASH` | 空 | 设置后启用单用户登录；用 `vidtrans hash-password` 生成 Argon2id 哈希 |
+| `VIDTRANS_TRUST_PROXY_AUTH` | `false` | 信任本机反向代理的 `X-Forwarded-User`（必须配合认证代理） |
+| `VIDTRANS_ALLOW_INSECURE_BIND` | `false` | 显式允许非回环无认证监听（不推荐） |
+| `VIDTRANS_FFMPEG` / `VIDTRANS_FFPROBE` | PATH | ffmpeg / ffprobe 路径（`_BIN` 别名也可用） |
+| `VIDTRANS_ASS_FONT` | 平台默认 | 字幕字体覆盖（Linux `Noto Sans CJK SC` / Windows `Microsoft YaHei` / macOS `PingFang SC`） |
+| `VIDTRANS_MAX_DURATION_S` | `14400` | 单视频最大时长（秒） |
+| `VIDTRANS_MAX_UPLOAD_BYTES` | `21474836480` | 单任务上传大小上限 |
+| `VIDTRANS_MAX_TTS_DURATION_S` | `7200` | 开启配音时的最大视频时长 |
+| `VIDTRANS_WEB_DIST_DIR` | 仓库 `web/dist` | 前端构建产物目录（Docker 中设为 `/app/web/dist`） |
+| `VIDTRANS_WORKER_POLL_INTERVAL_S` | `1.0` | worker 轮询间隔 |
+| `VIDTRANS_HEARTBEAT_INTERVAL_S` | `5.0` | 任务心跳间隔 |
+| `VIDTRANS_STALE_AFTER_S` | `180` | 无心跳多久后重新入队 |
+
+### 认证与监听
+
+- 单用户模式：`vidtrans hash-password` 生成哈希，设置 `VIDTRANS_AUTH_PASSWORD_HASH`；登录使用 HttpOnly + SameSite=Lax 的签名 Cookie（HTTPS 下自动 Secure）。
+- 非回环监听（如 `0.0.0.0`）未配置认证时必须显式设置 `VIDTRANS_TRUST_PROXY_AUTH=true` 或 `VIDTRANS_ALLOW_INSECURE_BIND=true`，否则拒绝启动。
+- 写操作校验 `Origin` / `Referer` 同源；反向代理需正确传递 Host 与 HTTPS 头。
+
+## 开发与测试
+
+```bash
+# 后端全量（含 ffmpeg 集成与真实 HTTP fake-provider e2e）
+PATH="/root/Projects/.tools/ffmpeg:$PATH" UV_CACHE_DIR=/root/Projects/.cache/uv uv run pytest -q
+UV_CACHE_DIR=/root/Projects/.cache/uv uv run ruff check
+UV_CACHE_DIR=/root/Projects/.cache/uv uv run mypy src
+
+# 前端
+pnpm --dir web lint
+pnpm --dir web test --run
+pnpm --dir web build
+
+# 环境检查
+uv run vidtrans check
+```
+
+- fake provider 冒烟：`tests/e2e/test_smoke.py`（真实 HTTP + worker；不依赖 ffmpeg / 网络 / 外部服务）。
+- ffmpeg 集成测试标记为 `integration`，需要 PATH 中存在 ffmpeg / ffprobe；无 ffmpeg 环境自动 skip。
+- 本环境无真实 API Key、YouTube / Bilibili Cookie、NVIDIA / Apple 硬件，Phase 0 项目见 [docs/spikes.md](docs/spikes.md) 与部署指南，均标记为未验证。
+- 本环境已完成的验证（2026-12-27）：后端 `415 passed`（含静态 ffmpeg 7.0.2 的硬/软字幕与配音轨集成、真实 HTTP fake-provider e2e）、`ruff` / `mypy src`（80 files）通过；前端 `pnpm lint`、`pnpm test --run`（173 tests）、`pnpm build` 通过；`vidtrans check` 退出码 0（font 回退警告）；`vidtrans serve` 原生启动后 `/api/v1/health`、`/api/v1/options`、SPA `/` 与 `/history` 均经 curl 验证；`scripts/generate_ui_tokens.py --check` 通过。
+- 未验证：Docker 镜像构建与 `docker compose up`（本环境无 Docker daemon）、GitHub Actions 云端运行、真实浏览器视觉截图（390/1024/1440 与 light/dark）、真实云 Key / Cookie / GPU / NVENC / VideoToolbox / S3 / WebDAV。上述项目需在具备条件的环境补验收。
+
+## 更新说明 / Release Notes
+
+### 未发布（0.1.0 MVP）
+
+**新增 / Added**
+
+- 完整视频翻译流水线：YouTube / Bilibili 解析下载、平台字幕与云/本地 ASR、LLM 翻译、可选云 TTS 分块配音、硬/软字幕压制、本地/S3/WebDAV 上传。
+- FastAPI API：任务、SSE 进度、产物 Range 下载、日志、设置与 Cookie 管理、provider 连接测试、`/options` 能力契约。
+- 单用户 Argon2id 认证、签名 Cookie、同源 CSRF 校验、SSRF 逐跳与 DNS 校验、日志脱敏、SQLite 加密 secrets。
+- 持久队列 worker、心跳租约、失败重试续跑、取消、启动时清理 stale 任务；`serve` 内嵌 worker 与独立 `worker` 两种运行方式。
+- Pop Material React 前端：首页、任务详情、历史、设置；light/dark、响应式、键盘与 reduced motion。
+- Dockerfile、Docker Compose（api + 单 worker）、GitHub Actions 三平台 CI、`vidtrans check` 环境检查与运维文档。
+
+**变更 / Changed**
+
+- 以 v2.1 评审通过方案执行：云优先、本地 GPU 可选、TTS 默认关闭、硬件编码限定 NVENC / VideoToolbox。
+- 任务选项在创建时快照；完成后修改设置只影响新任务。
+- SPA 由 FastAPI 同源托管；API 路径固定 `/api/v1`。
+
+**修复 / Fixed**
+
+- 修复字幕超长、ASS 注入、跨平台文件名、取消 / 重试竞态、Cookie 密钥脱敏等实现期问题（详见 `docs/local/changes.md` 与提交记录）。
+
+**注意事项 / Notes**
+
+- 真实云 ASR / LLM / TTS、YouTube / Bilibili Cookie、CUDA / NVENC / VideoToolbox、真实 S3 / WebDAV 尚未在本环境验收；请按 [部署指南](docs/deployment.md) 与 [Phase 0 清单](docs/spikes.md) 自测后再用于生产。
+- 本地 ASR 首次使用会下载 faster-whisper 模型，需额外磁盘与时间。
+- TTS 开启但未配置会明确失败；不需要配音请保持默认「关闭」。
+- 单任务串行；多用户 / 队列扩容不在 MVP 范围。
+
+---
 
 ## 许可
 
-禁止商用；商用需申请授权。详见 [LICENSE](LICENSE)。
+禁止商用；商用需申请授权。
+
+## English summary
+
+Video Translator turns a YouTube or Bilibili link into a subtitled video in one web flow: download, platform captions or cloud-first ASR (with optional local GPU/CPU fallback), OpenAI-compatible translation, optional cloud TTS dubbing, hard or soft subtitles, and upload to local storage, S3 or WebDAV. It runs on Windows, macOS and Linux (native `uv` or optional Docker Compose), uses a persistent SQLite queue with a background worker, and ships a Pop Material React UI with light/dark themes. The MVP is implemented and verified with fake providers, ffmpeg integration tests and a real-HTTP smoke test; real cloud keys, cookies and GPU hardware still require Phase 0 acceptance (see `docs/spikes.md` and `docs/deployment.md`). License: non-commercial use; commercial use requires authorization.

@@ -1,6 +1,13 @@
 # Phase 0 可行性验证记录
 
-> 状态：待执行。以下表格在目标机器上填完并记录命令、硬件信息与真实数据后，才能锁定默认模型、编码预设与 UI 文案。目标环境为 Windows / macOS / Linux 之一；云优先，本地 GPU 可选。
+> 状态：**真实环境验收未执行（阻塞项）**。本仓库当前环境没有真实云 API Key、YouTube / Bilibili Cookie、NVIDIA / Apple GPU 与真实 S3 / WebDAV 服务；因此以下表格保留“待测”，不得视为已验证。目标机器上填完并记录命令、硬件信息与真实数据后，才能锁定默认模型、编码预设与 UI 文案。
+
+## 本环境已完成的替代验证（2026-12-27）
+
+- ffmpeg 7.0.2 静态构建（带 libass）实测：硬字幕烧录（含空格/中文路径、竖屏 160×120 无音轨）、软字幕 `mov_text` 封装、配音轨 `replace` / `mix` 分块拼接（4 秒合成测试）、`-filter_complex_script` 在 7.x 可用；测试见 `tests/media/test_render.py`、`tests/media/test_dub.py`。
+- 下载 / 云 ASR / 翻译 / TTS / 上传均使用 fake provider 完成端到端与 API 测试；真实网络、真实凭据、GPU / NVENC / VideoToolbox、真实桶 / WebDAV 均**未验证**。
+- 本机可用 CJK 字体仅为 WenQuanYi Zen Hei / DejaVu，未安装 Noto Sans CJK；`VIDTRANS_ASS_FONT` 可指定已安装字体。
+- 无 Docker daemon：`docker compose` 未实际运行，仅做 YAML 解析校验。
 
 ## 环境与能力
 
