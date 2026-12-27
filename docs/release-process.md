@@ -105,7 +105,7 @@ sha256sum -c SHA256SUMS-linux.txt   # macOS: shasum -a 256 -c SHA256SUMS-linux.t
 
 ## 6. 代码签名与公证
 
-当前发布**未使用 Developer ID/商业证书签名、未公证**：构建设置 `CSC_IDENTITY_AUTO_DISCOVERY=false`；`desktop/electron-builder.yml` 的 mac 配置为 `identity: "-"`（ad-hoc 签名，便于 Apple Silicon 本机启动，但仍未公证）、`hardenedRuntime: false`。Windows SmartScreen 与 macOS Gatekeeper 会拦截，这是预期行为；正式公开分发前按以下步骤启用。签名材料只放 GitHub Secrets，绝不提交到仓库。
+当前发布**未使用 Developer ID/商业证书签名、未公证**：构建设置 `CSC_IDENTITY_AUTO_DISCOVERY=false`；`desktop/electron-builder.yml` 的 mac 配置为 `identity: "-"`（ad-hoc 签名，便于 Apple Silicon 本机启动，但仍未公证）、`hardenedRuntime: false`，并通过 `signIgnore: ["Contents/Resources/backend/"]` 让 electron-builder 跳过对 PyInstaller 自带 ad-hoc 签名的后端再次签名（否则嵌套 `Python.framework` 会报 `bundle format is ambiguous`）。Windows SmartScreen 与 macOS Gatekeeper 会拦截，这是预期行为；正式公开分发前按以下步骤启用。签名材料只放 GitHub Secrets，绝不提交到仓库。
 
 - Windows（证书 `.pfx`，可用 base64 内容或路径）：
   - Secrets：`WIN_CSC_LINK`、`WIN_CSC_KEY_PASSWORD`；

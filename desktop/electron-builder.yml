@@ -43,6 +43,12 @@ mac:
   # certificate. The build stays unnotarized and Gatekeeper still asks the user
   # to allow it on first launch.
   identity: "-"
+  # PyInstaller already ad-hoc signs its collected binaries. Signing the
+  # nested Python.framework again with codesign fails with "bundle format is
+  # ambiguous (could be app or framework)" on GitHub's framework Python.
+  # Excluding the backend leaves it sealed by the outer app signature.
+  signIgnore:
+    - "Contents/Resources/backend/"
   hardenedRuntime: false
   gatekeeperAssess: false
   target:
