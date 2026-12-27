@@ -33,6 +33,10 @@ class ValidationError(VidtransError):
     code = "validation_error"
 
 
+class UnsafeUrlError(ValidationError):
+    code = "unsafe_url"
+
+
 class DownloadError(VidtransError):
     code = "download_error"
     retryable = True

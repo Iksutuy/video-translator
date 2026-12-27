@@ -1,0 +1,14 @@
+{
+  "id": "BV1xx411c7mD",
+  "title": "示例视频",
+  "duration": 95.0,
+  "thumbnail": "https://i0.hdslb.com/bfs/archive/example.jpg",
+  "language": null,
+  "uploader": "Example UP",
+  "formats": [
+    {"format_id": "80", "height": 1080, "ext": "mp4"},
+    {"format_id": "64", "height": 720, "ext": "mp4"}
+  ],
+  "subtitles": {},
+  "automatic_captions": {}
+}

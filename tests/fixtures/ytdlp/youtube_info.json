@@ -1,0 +1,20 @@
+{
+  "id": "dQw4w9WgXcQ",
+  "title": "Example video",
+  "duration": 212.0,
+  "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+  "language": "en",
+  "uploader": "Example Channel",
+  "formats": [
+    {"format_id": "18", "height": 360, "ext": "mp4"},
+    {"format_id": "137", "height": 1080, "ext": "mp4"},
+    {"format_id": "140", "ext": "m4a"}
+  ],
+  "subtitles": {
+    "en": [{"ext": "vtt", "url": "https://example.invalid/en.vtt"}]
+  },
+  "automatic_captions": {
+    "en": [{"ext": "vtt", "url": "https://example.invalid/auto-en.vtt"}],
+    "fr": [{"ext": "vtt", "url": "https://example.invalid/auto-fr.vtt"}]
+  }
+}
