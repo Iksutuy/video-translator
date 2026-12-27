@@ -61,7 +61,7 @@ export function ArtifactList({ taskId, artifacts }: { taskId: string; artifacts:
     <Card padding="md" aria-labelledby="artifact-panel-heading">
       <div className="flex items-center gap-2">
         <VideoIcon className="size-5 text-on-surface" />
-        <h2 id="artifact-panel-heading" className="font-pop-display text-title text-on-surface">
+        <h2 id="artifact-panel-heading" className="font-pop-display text-pop-title text-on-surface">
           成片与产物
         </h2>
       </div>
@@ -77,7 +77,7 @@ export function ArtifactList({ taskId, artifacts }: { taskId: string; artifacts:
           你的浏览器不支持内联视频播放，请使用下方链接下载成片。
         </video>
       ) : (
-        <p className="mt-3 text-label text-on-surface-variant">
+        <p className="mt-3 text-pop-label text-on-surface-variant">
           成片生成后会在这里提供预览与下载。
         </p>
       )}
@@ -92,18 +92,18 @@ export function ArtifactList({ taskId, artifacts }: { taskId: string; artifacts:
               >
                 <DownloadIcon className="size-5 shrink-0" />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-label font-semibold">{artifactLabel(artifact.name)}</span>
-                  <span className="block break-all font-pop-mono text-label text-on-surface-variant">
+                  <span className="block text-pop-label font-semibold">{artifactLabel(artifact.name)}</span>
+                  <span className="block break-all font-pop-mono text-pop-label text-on-surface-variant">
                     {artifact.name}
                   </span>
                 </span>
-                <span className="shrink-0 text-label text-on-surface-variant">{formatBytes(artifact.size)}</span>
+                <span className="shrink-0 text-pop-label text-on-surface-variant">{formatBytes(artifact.size)}</span>
               </a>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="mt-3 text-label text-on-surface-variant">任务完成后会在这里出现可下载的产物。</p>
+        <p className="mt-3 text-pop-label text-on-surface-variant">任务完成后会在这里出现可下载的产物。</p>
       )}
     </Card>
   );
@@ -122,7 +122,7 @@ const BACKEND_LABELS: Record<string, string> = {
 export function UploadResults({ uploads }: { uploads: UploadRecord[] }): React.JSX.Element {
   return (
     <Card padding="md" aria-labelledby="upload-panel-heading">
-      <h2 id="upload-panel-heading" className="font-pop-display text-title text-on-surface">
+      <h2 id="upload-panel-heading" className="font-pop-display text-pop-title text-on-surface">
         上传结果
       </h2>
       {uploads.length > 0 ? (
@@ -132,18 +132,18 @@ export function UploadResults({ uploads }: { uploads: UploadRecord[] }): React.J
               key={`${upload.location}-${index}`}
               className="rounded-field border-2 border-outline bg-surface-container-lowest p-3"
             >
-              <p className="text-label font-semibold text-on-surface">
+              <p className="text-pop-label font-semibold text-on-surface">
                 {BACKEND_LABELS[upload.backend] ?? upload.backend}
               </p>
-              <p className="mt-1 break-all font-pop-mono text-label text-on-surface-variant">{upload.location}</p>
-              <p className="mt-1 text-label text-on-surface-variant">
+              <p className="mt-1 break-all font-pop-mono text-pop-label text-on-surface-variant">{upload.location}</p>
+              <p className="mt-1 text-pop-label text-on-surface-variant">
                 {formatBytes(upload.size_bytes)} · 用时 {upload.elapsed_s.toFixed(1)} 秒
               </p>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="mt-3 text-label text-on-surface-variant">
+        <p className="mt-3 text-pop-label text-on-surface-variant">
           上传阶段完成后会在这里显示上传目标与位置。
         </p>
       )}

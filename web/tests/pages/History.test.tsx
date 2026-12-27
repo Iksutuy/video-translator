@@ -141,4 +141,44 @@ describe("History page", () => {
     release();
     expect(await screen.findByText("还没有任务")).toBeInTheDocument();
   });
+
+  it("hides stale results while a new filter is loading", async () => {
+    let releaseFilter: () => void = () => undefined;
+    const filterPending = new Promise<Response>((resolve) => {
+      releaseFilter = () =>
+        resolve(
+          mockJson({
+            items: [makeTask({ id: "t-failed", title: "失败任务", status: "failed", error_message: "boom" })],
+            total: 1,
+            limit: 10,
+            offset: 0,
+          }),
+        );
+    });
+    stubFetch(
+      withBootstrap(makeOptions(), (url, init) => {
+        const { path, method, search } = requestInfo(url, init);
+        if (path === "/api/v1/tasks" && method === "GET") {
+          if (search.get("status") === "failed") {
+            return filterPending;
+          }
+          return mockJson({
+            items: [makeTask({ id: "t-all", title: "旧任务", status: "succeeded" })],
+            total: 1,
+            limit: 10,
+            offset: 0,
+          });
+        }
+        return undefined;
+      }),
+    );
+    const { user } = renderApp("/history");
+    expect(await screen.findByText("旧任务")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "失败" }));
+    await waitFor(() => expect(screen.queryByText("旧任务")).not.toBeInTheDocument());
+    expect(screen.getByText("正在加载任务历史…")).toBeInTheDocument();
+    releaseFilter();
+    expect(await screen.findByText("失败任务")).toBeInTheDocument();
+  });
 });

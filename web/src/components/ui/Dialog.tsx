@@ -115,11 +115,11 @@ export function Dialog({ open, onClose, title, description, initialFocusRef, chi
         <span aria-hidden="true" className="block h-1.5 border-b-2 border-pop-line bg-primary" />
         <div className="flex items-start justify-between gap-3 p-5">
           <div className="min-w-0">
-            <h2 id={titleId} className="font-pop-display text-title text-on-surface">
+            <h2 id={titleId} className="font-pop-display text-pop-title text-on-surface">
               {title}
             </h2>
             {description ? (
-              <p id={descriptionId} className="mt-1 text-label text-on-surface-variant">
+              <p id={descriptionId} className="mt-1 text-pop-label text-on-surface-variant">
                 {description}
               </p>
             ) : null}

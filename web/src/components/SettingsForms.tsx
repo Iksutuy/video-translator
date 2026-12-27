@@ -93,10 +93,10 @@ interface ProviderCardProps {
 function ProviderCard({ id, title, description, children, footer }: ProviderCardProps): React.JSX.Element {
   return (
     <Card padding="md" role="region" aria-labelledby={id}>
-      <h2 id={id} className="font-pop-display text-title text-on-surface">
+      <h2 id={id} className="font-pop-display text-pop-title text-on-surface">
         {title}
       </h2>
-      <p className="mt-1 text-label text-on-surface-variant">{description}</p>
+      <p className="mt-1 text-pop-label text-on-surface-variant">{description}</p>
       <div className="mt-4 flex flex-col gap-4">{children}</div>
       <div className="mt-4 border-t-2 border-pop-line pt-4">{footer}</div>
     </Card>
@@ -176,7 +176,7 @@ function CookieRow({ site, configured, onConfiguredChange, onProviderSaved }: Co
   return (
     <section aria-labelledby={headingId} className="rounded-card border-2 border-outline bg-surface-container-lowest p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id={headingId} className="font-pop-display text-title text-on-surface">
+        <h3 id={headingId} className="font-pop-display text-pop-title text-on-surface">
           {label}
         </h3>
         {configured ? (
@@ -189,11 +189,11 @@ function CookieRow({ site, configured, onConfiguredChange, onProviderSaved }: Co
           </Chip>
         )}
       </div>
-      <p className="mt-1 text-label text-on-surface-variant">
+      <p className="mt-1 text-pop-label text-on-surface-variant">
         上传浏览器导出的 Netscape 格式 cookies.txt（UTF-8，≤ 1MB）；Cookie 加密保存，仅用于下载需要登录的视频。
       </p>
       <div className="mt-3 flex flex-col gap-2">
-        <label htmlFor={inputId} className="text-label font-semibold text-on-surface">
+        <label htmlFor={inputId} className="text-pop-label font-semibold text-on-surface">
           选择 Cookie 文件
         </label>
         <input
@@ -203,11 +203,11 @@ function CookieRow({ site, configured, onConfiguredChange, onProviderSaved }: Co
           accept=".txt,text/plain"
           onChange={handleFileChange}
           aria-label={`选择 ${label} Cookie 文件`}
-          className="block w-full cursor-pointer rounded-field border-2 border-outline bg-surface-container-lowest text-label text-on-surface-variant file:mr-3 file:min-h-11 file:cursor-pointer file:border-0 file:border-r-2 file:border-pop-line file:bg-surface-container-high file:px-4 file:font-semibold file:text-on-surface"
+          className="block w-full cursor-pointer rounded-field border-2 border-outline bg-surface-container-lowest text-pop-label text-on-surface-variant file:mr-3 file:min-h-11 file:cursor-pointer file:border-0 file:border-r-2 file:border-pop-line file:bg-surface-container-high file:px-4 file:font-semibold file:text-on-surface"
         />
       </div>
       {error ? (
-        <p role="alert" className="mt-2 flex items-start gap-1.5 text-label font-semibold text-error">
+        <p role="alert" className="mt-2 flex items-start gap-1.5 text-pop-label font-semibold text-error">
           <WarningIcon className="mt-0.5 size-4" />
           <span>{error}</span>
         </p>
@@ -339,14 +339,14 @@ export function SettingsForms({ options, settings, onProviderSaved }: SettingsFo
       <div className="flex flex-col gap-3">
         <div aria-live="polite" className="min-h-6">
           {error ? (
-            <p role="alert" className="flex items-start gap-1.5 text-label font-semibold text-error">
+            <p role="alert" className="flex items-start gap-1.5 text-pop-label font-semibold text-error">
               <WarningIcon className="mt-0.5 size-4 shrink-0" />
               <span>{error}</span>
             </p>
           ) : result ? (
             <p
               className={cn(
-                "flex items-start gap-1.5 text-label font-semibold",
+                "flex items-start gap-1.5 text-pop-label font-semibold",
                 result.ok ? "text-success" : "text-error",
               )}
             >
@@ -358,7 +358,7 @@ export function SettingsForms({ options, settings, onProviderSaved }: SettingsFo
               <span>{result.message}</span>
             </p>
           ) : (
-            <p className="flex items-start gap-1.5 text-label text-on-surface-variant">
+            <p className="flex items-start gap-1.5 text-pop-label text-on-surface-variant">
               <InfoIcon className="mt-0.5 size-4 shrink-0" />
               <span>「测试连接」会先保存当前配置，再校验服务是否可用。</span>
             </p>
@@ -646,10 +646,10 @@ export function SettingsForms({ options, settings, onProviderSaved }: SettingsFo
       </ProviderCard>
 
       <Card padding="md" role="region" aria-labelledby="settings-cookies-heading">
-        <h2 id="settings-cookies-heading" className="font-pop-display text-title text-on-surface">
+        <h2 id="settings-cookies-heading" className="font-pop-display text-pop-title text-on-surface">
           Cookie
         </h2>
-        <p className="mt-1 text-label text-on-surface-variant">
+        <p className="mt-1 text-pop-label text-on-surface-variant">
           YouTube / 哔哩哔哩要求登录或风控校验时可上传 cookies.txt。Cookie 使用加密存储，只在下载阶段生成临时文件并自动删除。
         </p>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">

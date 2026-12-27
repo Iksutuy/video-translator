@@ -32,8 +32,8 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  md: "min-h-11 px-5 text-label",
-  lg: "min-h-12 px-6 text-body",
+  md: "min-h-11 px-5 text-pop-label",
+  lg: "min-h-12 px-6 text-pop-body",
 };
 
 /** Pop hover lift, card shadow lift and single-step pressed travel. */
@@ -69,8 +69,9 @@ export function buttonClassName(options: {
 
 /**
  * Pop Material button: ink border, hard shadow, 44×44+ target, hover lift and
- * press travel. While `loading` the label stays in place for a stable width and
- * the button is disabled and marked `aria-busy`.
+ * press travel. While `loading` the label is faded to opacity 0 (not
+ * `visibility: hidden`) so it keeps its width and stays in the accessibility
+ * tree as the button's name; the button is disabled and marked `aria-busy`.
  */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = "filled", size = "md", loading = false, block = false, disabled, className, children, type = "button", ...rest },
@@ -91,7 +92,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
           <SpinnerIcon className="size-5 motion-safe:animate-spin" />
         </span>
       ) : null}
-      <span className={cn("inline-flex items-center justify-center gap-2", loading && "invisible")}>{children}</span>
+      <span className={cn("inline-flex items-center justify-center gap-2", loading && "opacity-0")}>{children}</span>
     </button>
   );
 });

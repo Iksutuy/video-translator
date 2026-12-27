@@ -84,7 +84,7 @@ export function Stepper({ steps, currentStage, className }: StepperProps): React
                 {active ? <Starburst className="absolute -inset-1 size-12 text-tertiary" /> : null}
                 <span
                   className={cn(
-                    "relative inline-flex size-10 items-center justify-center rounded-full border-2 border-pop-line font-pop-display text-label shadow-pop",
+                    "relative inline-flex size-10 items-center justify-center rounded-full border-2 border-pop-line font-pop-display text-pop-label shadow-pop",
                     STICKER_CLASSES[step.status],
                   )}
                 >
@@ -100,7 +100,7 @@ export function Stepper({ steps, currentStage, className }: StepperProps): React
                 <span className="font-semibold text-on-surface">{stageLabel(step.name)}</span>
                 <span
                   className={cn(
-                    "inline-flex items-center gap-1 text-label font-semibold",
+                    "inline-flex items-center gap-1 text-pop-label font-semibold",
                     STATUS_TEXT_CLASSES[step.status],
                   )}
                 >
@@ -108,7 +108,7 @@ export function Stepper({ steps, currentStage, className }: StepperProps): React
                   {STAGE_STATUS_LABELS[step.status]}
                 </span>
               </div>
-              {step.message ? <p className="mt-1 break-words text-label text-on-surface-variant">{step.message}</p> : null}
+              {step.message ? <p className="mt-1 break-words text-pop-label text-on-surface-variant">{step.message}</p> : null}
               {step.status === "running" ? (
                 <Progress className="mt-2" value={stageProgress} size="sm" showValue={false} active />
               ) : null}

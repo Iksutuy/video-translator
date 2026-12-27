@@ -27,7 +27,7 @@ const NAV_ITEMS: NavItem[] = [
 /** Desktop / top navigation pill classes. */
 function desktopNavClass({ isActive }: { isActive: boolean }): string {
   return cn(
-    "inline-flex min-h-11 items-center gap-2 rounded-pill border-2 px-4 text-label font-semibold transition",
+    "inline-flex min-h-11 items-center gap-2 rounded-pill border-2 px-4 text-pop-label font-semibold transition",
     isActive
       ? "border-pop-line bg-primary-container text-on-primary-container shadow-pop"
       : "border-transparent text-on-surface-variant hover:bg-surface-container-high",
@@ -37,7 +37,7 @@ function desktopNavClass({ isActive }: { isActive: boolean }): string {
 /** Mobile bottom-tab classes. */
 function mobileNavClass({ isActive }: { isActive: boolean }): string {
   return cn(
-    "flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-field border-2 px-2 py-1 text-label font-semibold transition",
+    "flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-field border-2 px-2 py-1 text-pop-label font-semibold transition",
     isActive
       ? "border-pop-line bg-primary-container text-on-primary-container"
       : "border-transparent text-on-surface-variant",
@@ -74,7 +74,7 @@ export function AppShell({ children }: { children: ReactNode }): React.JSX.Eleme
           <Link
             to="/"
             aria-label="译制台首页"
-            className="inline-flex min-h-11 items-center gap-2 rounded-pill pr-2 font-pop-display text-title text-on-surface"
+            className="inline-flex min-h-11 items-center gap-2 rounded-pill pr-2 font-pop-display text-pop-title text-on-surface"
           >
             <Starburst className="size-9 text-pop-pink" />
             <span>译制台</span>

@@ -54,8 +54,8 @@ export function ErrorNotice({
       <WarningIcon className="mt-0.5 size-5 shrink-0" />
       <div className="min-w-0 flex-1">
         <p className="font-semibold">{title}</p>
-        <p className="mt-0.5 break-words text-label leading-pop-normal">{message}</p>
-        {hint ? <p className="mt-1 text-label leading-pop-normal">{hint}</p> : null}
+        <p className="mt-0.5 break-words text-pop-label leading-pop-normal">{message}</p>
+        {hint ? <p className="mt-1 text-pop-label leading-pop-normal">{hint}</p> : null}
         {action ? <div className="mt-3">{action}</div> : null}
       </div>
     </div>
@@ -90,8 +90,8 @@ export function EmptyState({
       <Halftone className="pointer-events-none absolute inset-0 opacity-60" />
       <div className="relative mx-auto flex max-w-md flex-col items-center gap-3">
         <Starburst className="size-16 text-pop-yellow" />
-        <h2 className="font-pop-display text-title text-on-surface">{title}</h2>
-        <p className="text-label leading-pop-normal text-on-surface-variant">{description}</p>
+        <h2 className="font-pop-display text-pop-title text-on-surface">{title}</h2>
+        <p className="text-pop-label leading-pop-normal text-on-surface-variant">{description}</p>
         {action}
       </div>
     </div>

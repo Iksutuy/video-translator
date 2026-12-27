@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { TaskOptions } from "../../src/api/types";
@@ -179,5 +179,39 @@ describe("Home page", () => {
     await user.type(screen.getByLabelText("视频链接"), "x");
     expect(screen.queryByTestId("parse-result")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /开始翻译/ })).not.toBeInTheDocument();
+  });
+
+  it("recovers the thumbnail preview after a failed image and a new parse", async () => {
+    installMockEventSource();
+    const first = makeParse({ thumbnail_url: "https://i.ytimg.com/vi/broken/hq.jpg" });
+    const second = makeParse({
+      url: "https://www.youtube.com/watch?v=ok",
+      title: "第二个视频",
+      thumbnail_url: "https://i.ytimg.com/vi/ok/hq.jpg",
+    });
+    let parseCount = 0;
+    stubFetch(
+      withBootstrap(makeOptions(), (url, init) => {
+        const { path, method } = requestInfo(url, init);
+        if (path === "/api/v1/parse" && method === "POST") {
+          parseCount += 1;
+          return mockJson(parseCount === 1 ? first : second);
+        }
+        return undefined;
+      }),
+    );
+    const { user } = renderApp("/");
+    await screen.findByRole("heading", { name: "粘贴链接，把视频译成你的语言" });
+    await user.type(screen.getByLabelText("视频链接"), URL);
+    await user.click(screen.getByRole("button", { name: /解析链接/ }));
+
+    const firstImage = await screen.findByAltText("示例视频：Pop Material 演示 封面");
+    fireEvent.error(firstImage);
+    await waitFor(() => expect(screen.queryByAltText("示例视频：Pop Material 演示 封面")).not.toBeInTheDocument());
+
+    await user.clear(screen.getByLabelText("视频链接"));
+    await user.type(screen.getByLabelText("视频链接"), "https://www.youtube.com/watch?v=ok");
+    await user.click(screen.getByRole("button", { name: /解析链接/ }));
+    expect(await screen.findByAltText("第二个视频 封面")).toBeVisible();
   });
 });

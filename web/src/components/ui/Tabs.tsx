@@ -104,7 +104,7 @@ export function Tabs({
             onClick={() => onChange(item.id)}
             onKeyDown={(event) => handleKeyDown(event, index)}
             className={cn(
-              "inline-flex min-h-11 items-center justify-center rounded-pill border-2 px-4 text-label font-semibold transition",
+              "inline-flex min-h-11 items-center justify-center rounded-pill border-2 px-4 text-pop-label font-semibold transition",
               selected
                 ? "border-pop-line bg-primary-container text-on-primary-container shadow-pop"
                 : "border-transparent text-on-surface-variant hover:bg-surface-container-high",

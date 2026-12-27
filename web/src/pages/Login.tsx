@@ -43,8 +43,8 @@ export function Login({ onSuccess }: { onSuccess: () => void }): React.JSX.Eleme
           <div className="flex items-center gap-3">
             <Starburst className="size-12 text-pop-pink" />
             <div>
-              <p className="font-pop-display text-title text-on-pop-paper">译制台</p>
-              <p className="text-label text-on-pop-paper">需要登录后继续</p>
+              <p className="font-pop-display text-pop-title text-on-pop-paper">译制台</p>
+              <p className="text-pop-label text-on-pop-paper">需要登录后继续</p>
             </div>
           </div>
           <form onSubmit={handleSubmit} aria-label="登录" className="flex flex-col gap-4" noValidate>
@@ -64,7 +64,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }): React.JSX.Eleme
               登录
             </Button>
           </form>
-          <p className="text-label leading-pop-normal text-on-pop-paper">
+          <p className="text-pop-label leading-pop-normal text-on-pop-paper">
             密码仅用于建立本机会话 Cookie（vidtrans_session），不会保存在浏览器存储中。
           </p>
         </div>

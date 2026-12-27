@@ -83,6 +83,7 @@ export function Home(): React.JSX.Element {
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ParseResponse | null>(null);
+  const [failedThumbnailUrl, setFailedThumbnailUrl] = useState<string | null>(null);
   const [taskOptions, setTaskOptions] = useState<TaskOptions>(options.defaults);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -114,6 +115,7 @@ export function Home(): React.JSX.Element {
     try {
       const result = await api.parse(trimmed);
       setParsed(result);
+      setFailedThumbnailUrl(null);
       setUrl(result.url);
       setTaskOptions({
         ...options.defaults,
@@ -176,7 +178,7 @@ export function Home(): React.JSX.Element {
           <h1 id="home-hero-heading" className="max-w-2xl font-pop-display text-pop-display leading-pop-tight">
             粘贴链接，把视频译成你的语言
           </h1>
-          <p className="max-w-2xl text-body leading-pop-normal">
+          <p className="max-w-2xl text-pop-body leading-pop-normal">
             YouTube / 哔哩哔哩 → 平台字幕或 ASR → LLM 翻译 → 可选配音 → 压制与上传，全程本地可控。
           </p>
         </div>
@@ -192,15 +194,17 @@ export function Home(): React.JSX.Element {
       {parsed ? (
         <Card accent="cyan" padding="md" aria-labelledby="parse-result-heading" data-testid="parse-result">
           <div className="flex flex-col gap-4 sm:flex-row">
-            {parsed.thumbnail_url ? (
+            {parsed.thumbnail_url && failedThumbnailUrl !== parsed.thumbnail_url ? (
               <img
                 src={parsed.thumbnail_url}
                 alt={`${parsed.title ?? "视频"} 封面`}
                 loading="lazy"
                 referrerPolicy="no-referrer"
                 className="h-32 w-full rounded-field border-2 border-pop-line object-cover sm:w-56"
-                onError={(event) => {
-                  event.currentTarget.style.display = "none";
+                onError={() => {
+                  // Remember the failed URL in state so the decorative fallback
+                  // renders and the next parse gets a fresh <img> element.
+                  setFailedThumbnailUrl(parsed.thumbnail_url);
                 }}
               />
             ) : (
@@ -212,7 +216,7 @@ export function Home(): React.JSX.Element {
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <h2 id="parse-result-heading" className="break-words font-pop-display text-title text-on-surface">
+              <h2 id="parse-result-heading" className="break-words font-pop-display text-pop-title text-on-surface">
                 {parsed.title ?? "未命名视频"}
               </h2>
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -255,7 +259,7 @@ export function Home(): React.JSX.Element {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <p className="break-words font-semibold text-on-surface">准备就绪：{parsed.title ?? "未命名视频"}</p>
-                <p className="text-label text-on-surface-variant">
+                <p className="text-pop-label text-on-surface-variant">
                   已解析 {formatDuration(parsed.duration_s)} · 目标语言{" "}
                   {languageLabel(taskOptions.target_language, options.languages)} · {subtitleModeLabel}
                 </p>

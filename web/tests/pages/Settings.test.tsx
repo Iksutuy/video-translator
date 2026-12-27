@@ -235,4 +235,39 @@ describe("Settings page", () => {
     expect(uploadPayload.s3.access_key).toBe("");
     expect(uploadPayload.webdav.password).toBe("");
   });
+
+  it("keeps telling the user that a cleared secret field still preserves the stored key", async () => {
+    const settings = makeSettings();
+    const putBodies: Array<{ providers: Record<string, Record<string, unknown>> }> = [];
+    stubFetch(
+      withBootstrap(makeOptions(), (url, init) => {
+        const { path, method, body } = requestInfo(url, init);
+        if (path === "/api/v1/settings" && method === "GET") {
+          return mockJson(settings);
+        }
+        if (path === "/api/v1/settings" && method === "PUT") {
+          putBodies.push(body as { providers: Record<string, Record<string, unknown>> });
+          return mockJson(settings);
+        }
+        return undefined;
+      }),
+    );
+    const { user } = renderApp("/settings");
+    const llm = await screen.findByRole("region", { name: "云翻译（LLM）" });
+    const keyInput = within(llm).getByLabelText("API Key") as HTMLInputElement;
+    expect(keyInput).toHaveValue(TEST_SECRET_MASK);
+
+    await user.clear(keyInput);
+    expect(keyInput).toHaveValue("");
+    // A blank field is sent as-is and the backend preserves the stored key, so
+    // the helper must not claim that no key is configured.
+    expect(within(llm).getByText(/留空会保留原密钥/)).toBeInTheDocument();
+    expect(within(llm).queryByText(/尚未配置密钥/)).not.toBeInTheDocument();
+
+    await user.click(within(llm).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0]?.providers.llm?.api_key).toBe("");
+    await waitFor(() => expect(keyInput).toHaveValue(TEST_SECRET_MASK));
+    expect(within(llm).getByText(/已保存的密钥以掩码显示/)).toBeInTheDocument();
+  });
 });

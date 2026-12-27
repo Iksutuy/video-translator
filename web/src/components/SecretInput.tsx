@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { isMaskedSecret } from "../lib/settings";
 import { EyeIcon, EyeOffIcon } from "./icons";
@@ -38,6 +38,22 @@ export function SecretInput({
 }: SecretInputProps): React.JSX.Element {
   const [revealed, setRevealed] = useState(false);
   const masked = isMaskedSecret(value);
+  // Remember that the server reported a stored secret. Clearing the field sends
+  // "" and the backend preserves the existing secret, so the helper copy must
+  // not flip to "not configured" after the mask is deleted.
+  const [hadStoredSecret, setHadStoredSecret] = useState(masked);
+  useEffect(() => {
+    if (masked) {
+      setHadStoredSecret(true);
+    }
+  }, [masked]);
+  const hint = masked
+    ? "已保存的密钥以掩码显示；保持不变或留空都会保留原密钥。"
+    : hadStoredSecret
+      ? "已存储密钥；留空会保留原密钥，输入新值即可替换。"
+      : configured
+        ? "密钥已填写；保存后生效并只以掩码显示。"
+        : "尚未配置密钥；填写后点击保存。";
   return (
     <div className="relative">
       <TextField
@@ -50,12 +66,7 @@ export function SecretInput({
         autoComplete="off"
         spellCheck={false}
         inputClassName="pr-14"
-        helperText={
-          helperText ??
-          (configured
-            ? "已保存的密钥以掩码显示；保持不变或留空都会保留原密钥。"
-            : "尚未配置密钥；填写后点击保存。")
-        }
+        helperText={helperText ?? hint}
       />
       <IconButton
         label={revealed ? `隐藏${label}` : `显示${label}`}

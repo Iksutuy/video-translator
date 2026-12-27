@@ -73,7 +73,9 @@ describe("Button", () => {
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute("aria-busy", "true");
     const label = screen.getByText("保存");
-    expect(label.className).toContain("invisible");
+    expect(label.className).toContain("opacity-0");
+    expect(label.className).not.toContain("invisible");
+    expect(button).toHaveAccessibleName("保存");
     expect(button.querySelector("svg")).not.toBeNull();
     await user.click(button);
     expect(onClick).not.toHaveBeenCalled();

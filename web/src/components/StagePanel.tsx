@@ -22,10 +22,10 @@ export function StagePanel({ task }: { task: TaskDetail }): React.JSX.Element {
   return (
     <Card padding="md" aria-labelledby="stage-panel-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="stage-panel-heading" className="font-pop-display text-title text-on-surface">
+        <h2 id="stage-panel-heading" className="font-pop-display text-pop-title text-on-surface">
           阶段进度
         </h2>
-        <span className="text-label text-on-surface-variant">
+        <span role="status" aria-live="polite" className="text-pop-label text-on-surface-variant">
           当前阶段：{task.current_stage ? stageLabel(task.current_stage) : "—"}
         </span>
       </div>
@@ -33,7 +33,7 @@ export function StagePanel({ task }: { task: TaskDetail }): React.JSX.Element {
       {steps.length > 0 ? (
         <Stepper className="mt-5" steps={steps} currentStage={task.current_stage} />
       ) : (
-        <p className="mt-4 text-label text-on-surface-variant">尚未开始阶段执行。</p>
+        <p className="mt-4 text-pop-label text-on-surface-variant">尚未开始阶段执行。</p>
       )}
     </Card>
   );

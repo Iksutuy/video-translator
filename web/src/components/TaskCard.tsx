@@ -27,12 +27,12 @@ export function TaskCard({ task }: { task: TaskDetail }): React.JSX.Element {
         <Card accent={STATUS_ACCENTS[task.status]} interactive padding="md">
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <h3 className="min-w-0 flex-1 break-words font-pop-display text-title leading-pop-tight text-on-surface">
+              <h3 className="min-w-0 flex-1 break-words font-pop-display text-pop-title leading-pop-tight text-on-surface">
                 {title}
               </h3>
               <StatusChip status={task.status} />
             </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-label text-on-surface-variant">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-pop-label text-on-surface-variant">
               <span className="inline-flex items-center gap-1">
                 <GlobeIcon className="size-4" />
                 {platformLabel(task.platform)}
@@ -52,7 +52,7 @@ export function TaskCard({ task }: { task: TaskDetail }): React.JSX.Element {
               />
             ) : null}
             {task.status === "failed" && task.error_message ? (
-              <p className="break-words text-label font-semibold text-error">{task.error_message}</p>
+              <p className="break-words text-pop-label font-semibold text-error">{task.error_message}</p>
             ) : null}
           </div>
         </Card>

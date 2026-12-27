@@ -40,8 +40,8 @@ export function Progress({
     <div className={cn("flex w-full flex-col gap-1.5", className)}>
       {label || showValue ? (
         <div className="flex items-baseline justify-between gap-3">
-          {label ? <span className="text-label font-semibold text-on-surface">{label}</span> : <span />}
-          {showValue ? <span className="font-pop-display text-label text-on-surface">{rounded}%</span> : null}
+          {label ? <span className="text-pop-label font-semibold text-on-surface">{label}</span> : <span />}
+          {showValue ? <span className="font-pop-display text-pop-label text-on-surface">{rounded}%</span> : null}
         </div>
       ) : null}
       <div

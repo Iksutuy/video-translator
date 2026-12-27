@@ -59,7 +59,7 @@ export function Select({
 
   return (
     <div className={cn("flex w-full flex-col gap-1.5", className)}>
-      <label htmlFor={selectId} className="text-label font-semibold text-on-surface">
+      <label htmlFor={selectId} className="text-pop-label font-semibold text-on-surface">
         {label}
         {required ? (
           <>
@@ -74,7 +74,7 @@ export function Select({
         <select
           id={selectId}
           className={cn(
-            "min-h-11 w-full appearance-none rounded-field border-2 bg-surface-container-lowest px-4 py-2 pr-10 text-body text-on-surface transition disabled:cursor-not-allowed disabled:opacity-60",
+            "min-h-11 w-full appearance-none rounded-field border-2 bg-surface-container-lowest px-4 py-2 pr-10 text-pop-body text-on-surface transition disabled:cursor-not-allowed disabled:opacity-60",
             error ? "border-error" : "border-outline focus-visible:border-secondary",
           )}
           value={controlled ? value : undefined}
@@ -101,12 +101,12 @@ export function Select({
         <ChevronDownIcon className="pointer-events-none absolute right-3 top-1/2 size-5 -translate-y-1/2 text-on-surface-variant" />
       </div>
       {error ? (
-        <p id={errorId} role="alert" className="flex items-start gap-1.5 text-label font-semibold text-error">
+        <p id={errorId} role="alert" className="flex items-start gap-1.5 text-pop-label font-semibold text-error">
           <WarningIcon className="mt-0.5 size-4" />
           <span>{error}</span>
         </p>
       ) : helperText ? (
-        <p id={helperId} className="text-label text-on-surface-variant">
+        <p id={helperId} className="text-pop-label text-on-surface-variant">
           {helperText}
         </p>
       ) : null}

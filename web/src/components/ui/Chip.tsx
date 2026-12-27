@@ -58,7 +58,7 @@ export function Chip({ tone = "neutral", icon, children, className, ...rest }: C
   return (
     <span
       className={cn(
-        "inline-flex min-h-8 items-center gap-1.5 rounded-pill border-2 px-3 py-1 text-label font-semibold leading-pop-tight",
+        "inline-flex min-h-8 items-center gap-1.5 rounded-pill border-2 px-3 py-1 text-pop-label font-semibold leading-pop-tight",
         TONE_CLASSES[tone],
         className,
       )}

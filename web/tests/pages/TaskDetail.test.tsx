@@ -48,6 +48,15 @@ describe("TaskDetail page", () => {
     expect(screen.getAllByText("运行中").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("阶段进度")).toBeInTheDocument();
     expect(screen.getByText("翻译字幕")).toBeInTheDocument();
+    // Status and current stage are polite live regions so screen readers hear
+    // task transitions without polling the progress bar.
+    expect(
+      screen.getByText(
+        (_content, element) =>
+          element?.getAttribute("role") === "status" && (element.textContent ?? "") === "任务状态：运行中",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("当前阶段：翻译字幕")).toHaveAttribute("role", "status");
     expect(screen.getByRole("progressbar", { name: "总进度" })).toHaveAttribute("aria-valuenow", "45");
     expect(screen.getByRole("link", { name: /translated\.srt/ })).toHaveAttribute(
       "href",

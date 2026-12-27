@@ -99,4 +99,18 @@ describe("Pop Material style audit (components + pages)", () => {
       expect(ungated, `${path.relative(srcRoot, file)}: ${ungated.join(", ")}`).toEqual([]);
     }
   });
+
+  it("uses pop-prefixed typography utilities that resolve to the tokens.css scale", () => {
+    const themeCss = stripComments(readFileSync(path.join(srcRoot, "styles/theme.css"), "utf8"));
+    // The tokens.css variables (--text-title, --text-label, ...) are plain custom
+    // properties, so only the @theme aliases (--text-pop-*) generate utilities.
+    for (const key of ["display", "headline", "title", "body", "label", "caption"]) {
+      expect(themeCss).toContain(`--text-pop-${key}:`);
+    }
+    for (const file of componentFiles) {
+      const code = stripComments(readFileSync(file, "utf8"));
+      const bare = code.match(/\btext-(?:display|headline|title|body|label|caption)\b/g) ?? [];
+      expect(bare, `${path.relative(srcRoot, file)}: ${bare.join(", ")}`).toEqual([]);
+    }
+  });
 });

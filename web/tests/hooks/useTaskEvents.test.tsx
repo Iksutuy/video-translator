@@ -143,6 +143,48 @@ describe("useTaskEvents", () => {
     expect(EventSource.instances).toHaveLength(4);
   });
 
+  it("does not open a duplicate stream when the initial GET resolves during a pending reconnect", async () => {
+    vi.useFakeTimers();
+    const EventSource = installMockEventSource();
+    let resolveGet: (response: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      resolveGet = resolve;
+    });
+    stubFetch((url, init) => {
+      const { path, method } = requestInfo(url, init);
+      if (path === "/api/v1/tasks/task-1" && method === "GET") {
+        return pending;
+      }
+      return undefined;
+    });
+
+    const { result } = renderHook(() => useTaskEvents("task-1"));
+    expect(EventSource.instances).toHaveLength(1);
+    act(() => {
+      EventSource.instances[0]?.emitError();
+    });
+    expect(EventSource.instances[0]?.closed).toBe(true);
+    expect(result.current.connection).toBe("reconnecting");
+
+    // The first GET resolves (non-terminal) while the 1s reconnect timer is
+    // still pending; it must replace the failed stream without arming a second one.
+    await act(async () => {
+      resolveGet(mockJson(makeTask()));
+      for (let index = 0; index < 10; index += 1) {
+        await Promise.resolve();
+      }
+    });
+    expect(result.current.task?.id).toBe("task-1");
+    expect(EventSource.instances).toHaveLength(2);
+    expect(EventSource.instances[1]?.closed).toBe(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(EventSource.instances).toHaveLength(2);
+    expect(EventSource.instances[1]?.closed).toBe(false);
+  });
+
   it("does not reconnect after a terminal snapshot even when the stream errors", async () => {
     vi.useFakeTimers();
     const EventSource = installMockEventSource();

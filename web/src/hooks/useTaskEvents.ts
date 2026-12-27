@@ -81,6 +81,14 @@ export function useTaskEvents(taskId: string | undefined): UseTaskEventsResult {
       }
     };
 
+    /** Cancel a pending backoff timer so at most one reconnect can ever be armed. */
+    const clearRetryTimer = () => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
     const publish = (snapshot: TaskDetail) => {
       taskRef.current = snapshot;
       setTask(snapshot);
@@ -97,6 +105,7 @@ export function useTaskEvents(taskId: string | undefined): UseTaskEventsResult {
       attempt += 1;
       setConnection("reconnecting");
       const delay = Math.min(RECONNECT_BASE_MS * 2 ** (attempt - 1), RECONNECT_MAX_MS);
+      clearRetryTimer();
       retryTimer = setTimeout(() => {
         retryTimer = null;
         openStream();
@@ -130,9 +139,17 @@ export function useTaskEvents(taskId: string | undefined): UseTaskEventsResult {
         return;
       }
       if (taskRef.current && isTerminalStatus(taskRef.current.status)) {
+        clearRetryTimer();
         setConnection("closed");
         return;
       }
+      // Never stack two streams: a pending reconnect timer (or an existing
+      // stream) is superseded by this explicit open.
+      if (source) {
+        clearRetryTimer();
+        return;
+      }
+      clearRetryTimer();
       setConnection(attempt === 0 ? "connecting" : "reconnecting");
       let current: EventSource;
       try {

@@ -116,7 +116,7 @@ export function ToastProvider({ children }: { children: ReactNode }): React.JSX.
             </span>
             <div className="min-w-0 flex-1">
               {item.title ? <p className="font-semibold">{item.title}</p> : null}
-              <p className="break-words text-label leading-pop-normal">{item.message}</p>
+              <p className="break-words text-pop-label leading-pop-normal">{item.message}</p>
             </div>
             <IconButton label="关闭通知" variant="ghost" onClick={() => dismiss(item.id)}>
               <CloseIcon className="size-4" />

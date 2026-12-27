@@ -130,7 +130,7 @@ export function OptionsPanel({ options, value, onChange }: OptionsPanelProps): R
           <span className="inline-flex size-8 items-center justify-center rounded-full border-2 border-pop-line bg-secondary-container text-on-secondary-container">
             <CaptionsIcon className="size-4" />
           </span>
-          <h2 id="options-source-heading" className="font-pop-display text-title text-on-surface">
+          <h2 id="options-source-heading" className="font-pop-display text-pop-title text-on-surface">
             字幕来源
           </h2>
         </div>
@@ -173,7 +173,7 @@ export function OptionsPanel({ options, value, onChange }: OptionsPanelProps): R
           <span className="inline-flex size-8 items-center justify-center rounded-full border-2 border-pop-line bg-primary-container text-on-primary-container">
             <MicIcon className="size-4" />
           </span>
-          <h2 id="options-translate-heading" className="font-pop-display text-title text-on-surface">
+          <h2 id="options-translate-heading" className="font-pop-display text-pop-title text-on-surface">
             翻译与配音
           </h2>
         </div>
@@ -240,7 +240,7 @@ export function OptionsPanel({ options, value, onChange }: OptionsPanelProps): R
             />
           ) : null}
           {!ttsAvailable ? (
-            <div className="rounded-field border-2 border-outline bg-surface-container-high p-3 text-label text-on-surface-variant md:col-span-2">
+            <div className="rounded-field border-2 border-outline bg-surface-container-high p-3 text-pop-label text-on-surface-variant md:col-span-2">
               当前云 TTS 不可用：配音相关选项已禁用。TTS 未配置时仍可正常完成字幕、翻译与压制。
             </div>
           ) : null}
@@ -252,7 +252,7 @@ export function OptionsPanel({ options, value, onChange }: OptionsPanelProps): R
           <span className="inline-flex size-8 items-center justify-center rounded-full border-2 border-pop-line bg-tertiary-container text-on-tertiary-container">
             <VideoIcon className="size-4" />
           </span>
-          <h2 id="options-output-heading" className="font-pop-display text-title text-on-surface">
+          <h2 id="options-output-heading" className="font-pop-display text-pop-title text-on-surface">
             输出与上传
           </h2>
         </div>
@@ -334,7 +334,7 @@ export function OptionsPanel({ options, value, onChange }: OptionsPanelProps): R
             <span className="inline-flex flex-wrap items-center gap-2 font-semibold text-on-surface">
               <SlidersIcon className="size-5" />
               高级选项
-              <span className="text-label font-normal text-on-surface-variant">翻译模型 · 术语表 · TTS 策略</span>
+              <span className="text-pop-label font-normal text-on-surface-variant">翻译模型 · 术语表 · TTS 策略</span>
             </span>
             <ChevronDownIcon className={cn("size-5 transition-transform", advancedOpen && "rotate-180")} />
           </button>

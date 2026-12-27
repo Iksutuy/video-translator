@@ -22,7 +22,7 @@ export function Checkbox({ label, helperText, id, className, disabled, ...rest }
     <label
       htmlFor={inputId}
       className={cn(
-        "inline-flex min-h-11 cursor-pointer items-start gap-3 text-body text-on-surface",
+        "inline-flex min-h-11 cursor-pointer items-start gap-3 text-pop-body text-on-surface",
         disabled && "cursor-not-allowed opacity-60",
         className,
       )}
@@ -38,7 +38,7 @@ export function Checkbox({ label, helperText, id, className, disabled, ...rest }
       <span className="flex flex-col gap-0.5">
         <span className="font-semibold leading-pop-normal">{label}</span>
         {helperText ? (
-          <span id={helperId} className="text-label font-normal text-on-surface-variant">
+          <span id={helperId} className="text-pop-label font-normal text-on-surface-variant">
             {helperText}
           </span>
         ) : null}

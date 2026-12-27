@@ -86,17 +86,40 @@ export function History(): React.JSX.Element {
   const hasPrevious = offset > 0;
   const hasNext = offset + PAGE_SIZE < total;
 
+  /**
+   * Drop the currently rendered rows and totals before a filter or page change
+   * so the loading skeleton is shown instead of stale results from the previous
+   * query (which would otherwise sit under the new tab / page label).
+   */
+  const resetResults = () => {
+    setTasks([]);
+    setTotal(0);
+  };
+
   const handleFilterChange = (next: string) => {
-    setFilter(next as FilterValue);
+    const value = next as FilterValue;
+    if (value === filter) {
+      return;
+    }
+    setFilter(value);
     setOffset(0);
+    resetResults();
+  };
+
+  const handlePageChange = (next: number) => {
+    if (next === offset) {
+      return;
+    }
+    setOffset(next);
+    resetResults();
   };
 
   return (
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-pop-display text-headline leading-pop-tight text-on-surface">任务历史</h1>
-          <p className="mt-1 max-w-2xl text-body leading-pop-normal text-on-surface-variant">
+          <h1 className="font-pop-display text-pop-headline leading-pop-tight text-on-surface">任务历史</h1>
+          <p className="mt-1 max-w-2xl text-pop-body leading-pop-normal text-on-surface-variant">
             按日期查看每一次译制任务；点击卡片进入详情查看进度、日志与产物。
           </p>
         </div>
@@ -122,7 +145,7 @@ export function History(): React.JSX.Element {
         aria-busy={loading || undefined}
         className="flex flex-col gap-4"
       >
-        <p role="status" aria-live="polite" className="text-label text-on-surface-variant">
+        <p role="status" aria-live="polite" className="text-pop-label text-on-surface-variant">
           {loading && tasks.length === 0 ? "正在加载任务…" : `共 ${total} 个任务`}
         </p>
 
@@ -161,7 +184,7 @@ export function History(): React.JSX.Element {
         {tasks.length > 0
           ? groups.map(([dayKey, dayTasks]) => (
               <section key={dayKey} aria-label={formatDateHeading(dayKey)} className="flex flex-col gap-2">
-                <h2 className="font-pop-display text-title text-on-surface">{formatDateHeading(dayKey)}</h2>
+                <h2 className="font-pop-display text-pop-title text-on-surface">{formatDateHeading(dayKey)}</h2>
                 <ul className="grid gap-3 md:grid-cols-2">
                   {dayTasks.map((task) => (
                     <TaskCard key={task.id} task={task} />
@@ -173,18 +196,22 @@ export function History(): React.JSX.Element {
 
         {total > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border-2 border-pop-line bg-surface-container-low p-3 shadow-pop">
-            <span className="text-label text-on-surface-variant">
+            <span className="text-pop-label text-on-surface-variant">
               第 {page} / {pageCount} 页 · 共 {total} 个任务
             </span>
             <div className="flex gap-2">
               <Button
                 variant="outlined"
                 disabled={!hasPrevious || loading}
-                onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+                onClick={() => handlePageChange(Math.max(0, offset - PAGE_SIZE))}
               >
                 上一页
               </Button>
-              <Button variant="outlined" disabled={!hasNext || loading} onClick={() => setOffset(offset + PAGE_SIZE)}>
+              <Button
+                variant="outlined"
+                disabled={!hasNext || loading}
+                onClick={() => handlePageChange(offset + PAGE_SIZE)}
+              >
                 下一页
               </Button>
             </div>

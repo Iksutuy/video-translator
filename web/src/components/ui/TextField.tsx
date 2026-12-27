@@ -92,7 +92,7 @@ export function TextField({
   };
 
   const controlClasses = cn(
-    "w-full rounded-field border-2 bg-surface-container-lowest px-4 text-body text-on-surface transition placeholder:text-on-surface-variant disabled:cursor-not-allowed disabled:opacity-60",
+    "w-full rounded-field border-2 bg-surface-container-lowest px-4 text-pop-body text-on-surface transition placeholder:text-on-surface-variant disabled:cursor-not-allowed disabled:opacity-60",
     size === "lg" ? "min-h-14 py-3" : "min-h-11 py-2",
     multiline && "min-h-28 resize-y py-3",
     error ? "border-error" : "border-outline focus-visible:border-secondary",
@@ -116,7 +116,7 @@ export function TextField({
 
   return (
     <div className={cn("flex w-full flex-col gap-1.5", className)}>
-      <label htmlFor={inputId} className="text-label font-semibold text-on-surface">
+      <label htmlFor={inputId} className="text-pop-label font-semibold text-on-surface">
         {label}
         {required ? (
           <>
@@ -135,18 +135,18 @@ export function TextField({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           {error ? (
-            <p id={errorId} role="alert" className="flex items-start gap-1.5 text-label font-semibold text-error">
+            <p id={errorId} role="alert" className="flex items-start gap-1.5 text-pop-label font-semibold text-error">
               <WarningIcon className="mt-0.5 size-4" />
               <span>{error}</span>
             </p>
           ) : helperText ? (
-            <p id={helperId} className="text-label text-on-surface-variant">
+            <p id={helperId} className="text-pop-label text-on-surface-variant">
               {helperText}
             </p>
           ) : null}
         </div>
         {showCount && maxLength ? (
-          <span id={countId} className="shrink-0 text-label text-on-surface-variant">
+          <span id={countId} className="shrink-0 text-pop-label text-on-surface-variant">
             {length}/{maxLength}
           </span>
         ) : null}

@@ -54,7 +54,7 @@ export function UrlForm({ value, onChange, onParse, loading, error }: UrlFormPro
         </Button>
       </div>
       {error ? (
-        <p className="mt-2 text-label leading-pop-normal text-on-surface-variant">
+        <p className="mt-2 text-pop-label leading-pop-normal text-on-surface-variant">
           请检查链接是否来自 YouTube 或哔哩哔哩；需要登录的视频请先在「设置」上传 Cookie 后重试。
         </p>
       ) : null}
