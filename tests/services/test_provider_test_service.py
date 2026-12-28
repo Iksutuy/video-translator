@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -250,6 +251,136 @@ def test_native_tts_missing_workspace_fails_before_building(
     result = run_provider_test(settings, service, "tts_cloud")  # type: ignore[arg-type]
     assert result["ok"] is False
     assert "业务空间" in result["message"]
+
+
+def _local_asr_config(**overrides: Any) -> dict[str, Any]:
+    config = {"device": "auto", "model": "small", "compute_type": "auto"}
+    config.update(overrides)
+    return config
+
+
+def _patch_find_spec(monkeypatch: pytest.MonkeyPatch, available: set[str]) -> None:
+    real_find_spec = provider_test_module.importlib.util.find_spec
+
+    def fake_find_spec(name: str, package: str | None = None) -> Any:
+        if name in available:
+            return object()
+        if name in {"faster_whisper", "sherpa_onnx"}:
+            return None
+        return real_find_spec(name, package)
+
+    monkeypatch.setattr(provider_test_module.importlib.util, "find_spec", fake_find_spec)
+
+
+def test_local_asr_whisper_missing_managed_copy_keeps_auto_download(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(provider_test_module, "installed_model_path", lambda _s, _n: None)
+    _patch_find_spec(monkeypatch, {"faster_whisper"})
+    service = _FakeService({"local_asr": _local_asr_config()}, secrets=[])
+    result = run_provider_test(settings, service, "local_asr")  # type: ignore[arg-type]
+    assert result["ok"] is True
+    assert "下载" in result["message"]
+
+
+def test_local_asr_whisper_installed_copy_reports_installed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    model_path = tmp_path / "whisper-small"
+    monkeypatch.setattr(provider_test_module, "installed_model_path", lambda _s, _n: model_path)
+    _patch_find_spec(monkeypatch, {"faster_whisper"})
+    service = _FakeService({"local_asr": _local_asr_config()}, secrets=[])
+    result = run_provider_test(settings, service, "local_asr")  # type: ignore[arg-type]
+    assert result["ok"] is True
+    assert "已安装" in result["message"]
+
+
+def test_local_asr_whisper_missing_dependency_fails(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(provider_test_module, "installed_model_path", lambda _s, _n: None)
+    _patch_find_spec(monkeypatch, set())
+    service = _FakeService({"local_asr": _local_asr_config()}, secrets=[])
+    result = run_provider_test(settings, service, "local_asr")  # type: ignore[arg-type]
+    assert result["ok"] is False
+    assert "faster-whisper" in result["message"]
+
+
+def test_local_asr_whisper_cuda_check_preserved(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(provider_test_module, "installed_model_path", lambda _s, _n: None)
+    monkeypatch.setattr(provider_test_module, "_cuda_available", lambda: False)
+    _patch_find_spec(monkeypatch, {"faster_whisper"})
+    service = _FakeService({"local_asr": _local_asr_config(device="cuda")}, secrets=[])
+    result = run_provider_test(settings, service, "local_asr")  # type: ignore[arg-type]
+    assert result["ok"] is False
+    assert "CUDA" in result["message"]
+
+
+@pytest.mark.parametrize("model_name", ["x-asr-zh-en", "sensevoice-small", "qwen3-asr-0.6b"])
+def test_local_asr_sherpa_requires_installed_model(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, model_name: str
+) -> None:
+    monkeypatch.setattr(provider_test_module, "installed_model_path", lambda _s, _n: None)
+    _patch_find_spec(monkeypatch, {"sherpa_onnx"})
+    service = _FakeService({"local_asr": _local_asr_config(model=model_name)}, secrets=[])
+    result = run_provider_test(settings, service, "local_asr")  # type: ignore[arg-type]
+    assert result["ok"] is False
+    assert model_name in result["message"]
+    assert "未安装" in result["message"]
+
+
+@pytest.mark.parametrize("model_name", ["x-asr-zh-en", "sensevoice-small", "qwen3-asr-0.6b"])
+def test_local_asr_sherpa_installed_ok_without_cuda_check(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    model_name: str,
+) -> None:
+    model_path = tmp_path / model_name
+    monkeypatch.setattr(provider_test_module, "installed_model_path", lambda _s, _n: model_path)
+
+    def fail_cuda() -> bool:
+        raise AssertionError("sherpa must not check CUDA")
+
+    monkeypatch.setattr(provider_test_module, "_cuda_available", fail_cuda)
+    _patch_find_spec(monkeypatch, {"sherpa_onnx"})
+    service = _FakeService(
+        {"local_asr": _local_asr_config(model=model_name, device="cuda")}, secrets=[]
+    )
+    result = run_provider_test(settings, service, "local_asr")  # type: ignore[arg-type]
+    assert result["ok"] is True
+    assert "已安装" in result["message"]
+
+
+def test_local_asr_sherpa_missing_dependency_fails(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    model_path = tmp_path / "sensevoice"
+    monkeypatch.setattr(provider_test_module, "installed_model_path", lambda _s, _n: model_path)
+    _patch_find_spec(monkeypatch, set())
+    service = _FakeService(
+        {"local_asr": _local_asr_config(model="sensevoice-small")}, secrets=[]
+    )
+    result = run_provider_test(settings, service, "local_asr")  # type: ignore[arg-type]
+    assert result["ok"] is False
+    assert "sherpa-onnx" in result["message"]
+
+
+def test_local_asr_unknown_model_fails(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_installed(_settings: Settings, _name: str) -> Path | None:
+        raise AssertionError("unknown model must not resolve installed paths")
+
+    monkeypatch.setattr(provider_test_module, "installed_model_path", fail_installed)
+    service = _FakeService(
+        {"local_asr": _local_asr_config(model="bogus-model")}, secrets=[]
+    )
+    result = run_provider_test(settings, service, "local_asr")  # type: ignore[arg-type]
+    assert result["ok"] is False
+    assert "未知的本地 ASR 模型: bogus-model" in result["message"]
 
 
 def test_native_tts_failure_redacts_secret(

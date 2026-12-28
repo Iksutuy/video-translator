@@ -17,19 +17,34 @@ from vidtrans.domain.models import TaskRecord, VideoInfo
 from vidtrans.domain.options import TaskOptions
 from vidtrans.infra.device import get_capabilities
 from vidtrans.pipeline.artifacts import ArtifactManifest
+from vidtrans.runtime.catalog import list_asr_models
+from vidtrans.runtime.models import list_models
 from vidtrans.services.settings_service import SettingsService
 from vidtrans.subtitles.ass import STYLE_PRESETS
 
 _PARSE_TTL_S = 600
 MAX_CONCURRENT_PROBES = 2
-_LOCAL_ASR_MODELS = [
-    {"id": "tiny", "label": "tiny（最快，低准确率）"},
-    {"id": "base", "label": "base"},
-    {"id": "small", "label": "small（默认 CPU 推荐）"},
-    {"id": "medium", "label": "medium"},
-    {"id": "large-v3-turbo", "label": "large-v3-turbo（质量高，需更多内存）"},
-]
+def _local_asr_model_options(settings: Settings) -> list[dict[str, object]]:
+    """Build the local ASR model options from the shared runtime catalog.
 
+    Keeping this derived from :func:`vidtrans.runtime.catalog.list_asr_models`
+    and :func:`vidtrans.runtime.models.list_models` prevents the settings
+    picker, task picker and environment model list from drifting apart.  The
+    ``installed`` flag lets the task page disable models that still need a
+    download instead of failing later in the worker.
+    """
+
+    installed = {str(item["name"]): bool(item["installed"]) for item in list_models(settings)}
+    return [
+        {
+            "id": spec.name,
+            "label": spec.label,
+            "kind": spec.kind,
+            "languages": list(spec.languages),
+            "installed": installed.get(spec.name, False),
+        }
+        for spec in list_asr_models()
+    ]
 
 def _iso(value: Any) -> Any:
     if hasattr(value, "isoformat"):
@@ -171,7 +186,7 @@ def options_response(app) -> dict[str, Any]:
             {"value": "mix", "label": "混合原声"},
         ],
         "asr_providers": asr_providers,
-        "local_asr_models": _LOCAL_ASR_MODELS,
+        "local_asr_models": _local_asr_model_options(settings),
         "style_presets": [
             {"id": preset.id, "label": preset.label, "description": preset.description}
             for preset in STYLE_PRESETS.values()

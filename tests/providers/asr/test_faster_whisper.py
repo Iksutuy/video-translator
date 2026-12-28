@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -97,3 +99,76 @@ def test_cancel_between_segments(tmp_path: Path) -> None:
 
     with pytest.raises(TaskCancelled):
         provider.transcribe(tmp_path / "a.mp3", None, lambda _: None, cancelled)
+
+
+def test_cpu_threads_passed_when_positive(tmp_path: Path) -> None:
+    calls = []
+
+    def factory(name, **kwargs):
+        calls.append(kwargs)
+        return FakeModel()
+
+    provider = FasterWhisperProvider(
+        "small",
+        "cpu",
+        "int8",
+        model_factory=factory,
+        cuda_detector=lambda: False,
+        cpu_threads=4,
+    )
+    provider.transcribe(tmp_path / "a.mp3", None, lambda _: None, lambda: False)
+    assert calls[0]["cpu_threads"] == 4
+
+
+@pytest.mark.parametrize("cpu_threads", [None, 0, -2])
+def test_non_positive_cpu_threads_not_passed(tmp_path: Path, cpu_threads: int | None) -> None:
+    calls = []
+
+    def factory(name, **kwargs):
+        calls.append(kwargs)
+        return FakeModel()
+
+    provider = FasterWhisperProvider(
+        "small",
+        "cpu",
+        "int8",
+        model_factory=factory,
+        cuda_detector=lambda: False,
+        cpu_threads=cpu_threads,
+    )
+    provider.transcribe(tmp_path / "a.mp3", None, lambda _: None, lambda: False)
+    assert "cpu_threads" not in calls[0]
+
+
+def test_concurrent_model_load_initializes_once(tmp_path: Path) -> None:
+    calls: list[dict[str, object]] = []
+    guard = threading.Lock()
+
+    def factory(name, **kwargs):
+        with guard:
+            calls.append(kwargs)
+        time.sleep(0.05)
+        return FakeModel()
+
+    provider = FasterWhisperProvider(
+        "small",
+        "cpu",
+        "int8",
+        model_factory=factory,
+        cuda_detector=lambda: False,
+    )
+    barrier = threading.Barrier(4)
+    models: list[object] = []
+
+    def worker() -> None:
+        barrier.wait()
+        models.append(provider._load_model())
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+    assert len(calls) == 1
+    assert len(models) == 4
+    assert all(model is models[0] for model in models)

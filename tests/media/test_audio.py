@@ -58,3 +58,26 @@ def test_probe_media_parses_ffprobe(tmp_path: Path) -> None:
     assert (info.width, info.height) == (1920, 1080)
     assert info.duration_ms == 12500
     assert info.has_video and info.has_audio
+
+
+def test_chunk_audio_numeric_sort_preserves_offsets_beyond_999_chunks(tmp_path: Path) -> None:
+    source = tmp_path / "in.mp3"
+    source.write_bytes(b"x")
+    out_dir = tmp_path / "chunks"
+    out_dir.mkdir()
+    for index in range(1001):
+        (out_dir / f"chunk_{index:03d}.mp3").write_bytes(b"x")
+    runner = FakeRunner(ProcessResult(0))
+
+    chunks = chunk_audio(source, out_dir, "ffmpeg", chunk_seconds=600, runner=runner)
+
+    assert len(chunks) == 1001
+    assert [chunk.path.name for chunk in chunks] == [
+        f"chunk_{index:03d}.mp3" for index in range(1001)
+    ]
+    assert chunks[0].offset_ms == 0
+    assert chunks[101].offset_ms == 101 * 600_000
+    assert chunks[1000].path.name == "chunk_1000.mp3"
+    assert chunks[1000].offset_ms == 1000 * 600_000
+    args, _ = runner.calls[0]
+    assert args[-1] == str(out_dir / "chunk_%05d.mp3")

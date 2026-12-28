@@ -12,6 +12,11 @@ import type {
   TaskOptions,
   UploadBackend,
 } from "../api/types";
+import {
+  isCloudAsrAvailable,
+  isLocalModelSelectionActive,
+  isSherpaModelKind,
+} from "../lib/asrModels";
 import { cn } from "../lib/cn";
 import { clampNumber } from "../lib/numbers";
 import { withCurrent } from "../lib/select";
@@ -47,7 +52,8 @@ const CRF_MAX = 30;
  * 翻译与配音 / 输出与上传) plus a collapsible 高级 section (翻译模型、术语表、
  * TTS 策略). Every option is sourced from `/options` or a frozen wire enum, and
  * unavailable ASR providers, encoders and upload backends are disabled with a
- * visible reason.
+ * visible reason. When a local ASR provider is selected, the 字幕来源 card also
+ * shows a task-level 本地 ASR 模型 selector (`asr_model`, empty = follow settings).
  */
 export function OptionsPanel({ options, value, onChange }: OptionsPanelProps): React.JSX.Element {
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -83,6 +89,37 @@ export function OptionsPanel({ options, value, onChange }: OptionsPanelProps): R
   const asrHelper = asrDisabled
     ? "字幕来源为「仅平台字幕」时不会运行 ASR。"
     : "自动 = 云 ASR 已配置 → 本地 GPU → 本地 CPU；不可用的方式已禁用并标注原因。";
+  const cloudAsrAvailable = isCloudAsrAvailable(options);
+  const localModelActive = isLocalModelSelectionActive(options, value);
+  const showLocalModel =
+    value.asr_provider === "local_cpu" ||
+    value.asr_provider === "local_gpu" ||
+    (value.asr_provider === "auto" && !cloudAsrAvailable);
+  const modelOptions: SelectOption[] = [
+    { value: "", label: "跟随设置" },
+    ...options.local_asr_models.map((model) => ({
+      value: model.id,
+      label: model.installed === false ? `${model.label}（未安装）` : model.label,
+      disabled: model.installed === false,
+    })),
+  ];
+  const localModelOptions = withCurrent(modelOptions, value.asr_model ?? "");
+  const selectedLocalModel = options.local_asr_models.find((model) => model.id === value.asr_model);
+  const sherpaCpuHint = value.asr_provider === "local_gpu" && isSherpaModelKind(selectedLocalModel?.kind);
+  /**
+   * Update the ASR provider. Switching to cloud, or to auto when cloud ASR is
+   * available, clears `asr_model` so a local model id is never forwarded to
+   * cloud ASR as a cloud model override. Local providers, and auto when cloud
+   * is unavailable (so the local fallback runs), keep the current selection.
+   */
+  const handleAsrProviderChange = (next: string) => {
+    const provider = next as AsrProviderName;
+    const usesLocalModel =
+      provider === "local_cpu" ||
+      provider === "local_gpu" ||
+      (provider === "auto" && !cloudAsrAvailable);
+    onChange(usesLocalModel ? { asr_provider: provider } : { asr_provider: provider, asr_model: null });
+  };
 
   const dubbingOptions = options.dubbing_modes.map((mode) => ({
     value: mode.value,
@@ -159,12 +196,31 @@ export function OptionsPanel({ options, value, onChange }: OptionsPanelProps): R
           <Select
             label="ASR 方式"
             value={value.asr_provider}
-            onChange={(next) => onChange({ asr_provider: next as AsrProviderName })}
+            onChange={handleAsrProviderChange}
             options={asrProviderOptions}
             disabled={asrDisabled}
             error={asrError}
             helperText={asrHelper}
           />
+          {showLocalModel ? (
+            <Select
+              label="本地 ASR 模型"
+              value={value.asr_model ?? ""}
+              onChange={(next) => onChange({ asr_model: next === "" ? null : next })}
+              options={localModelOptions}
+              disabled={!localModelActive}
+              helperText={
+                <>
+                  仅本地 ASR 生效；未安装模型请先在设置 → 运行环境下载。
+                  {sherpaCpuHint ? (
+                    <span className="mt-1 block font-semibold">
+                      sherpa 模型仅使用 CPU 推理；「本地 GPU」方式会回退 CPU，compute_type 不适用。
+                    </span>
+                  ) : null}
+                </>
+              }
+            />
+          ) : null}
         </div>
       </Card>
 

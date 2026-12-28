@@ -165,4 +165,136 @@ describe("OptionsPanel", () => {
     await user.type(screen.getByLabelText("上传子目录"), "translations/2026");
     expect(readState().remote_dir).toBe("translations/2026");
   });
+
+  it("shows the task-level local ASR model selector only for local providers", async () => {
+    const user = userEvent.setup();
+    const options = makeOptions();
+    render(<OptionsHarness options={options} />);
+    expect(screen.queryByRole("combobox", { name: "本地 ASR 模型" })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "ASR 方式" }), "cloud");
+    expect(screen.queryByRole("combobox", { name: "本地 ASR 模型" })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "ASR 方式" }), "local_cpu");
+    const modelSelect = screen.getByRole("combobox", { name: "本地 ASR 模型" });
+    expect(within(modelSelect).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "跟随设置",
+      ...options.local_asr_models.map((model) =>
+        model.installed === false ? `${model.label}（未安装）` : model.label,
+      ),
+    ]);
+    expect(modelSelect).toHaveValue("");
+    expect(screen.getByText("仅本地 ASR 生效；未安装模型请先在设置 → 运行环境下载。")).toBeInTheDocument();
+
+    await user.selectOptions(modelSelect, "sensevoice-small");
+    expect(readState().asr_model).toBe("sensevoice-small");
+    await user.selectOptions(modelSelect, "");
+    expect(readState().asr_model).toBeNull();
+  });
+
+  it("disables the local ASR model selector when subtitles come from captions", async () => {
+    const user = userEvent.setup();
+    render(
+      <OptionsHarness
+        options={makeOptions()}
+        initial={{ ...DEFAULT_TASK_OPTIONS, asr_provider: "local_gpu", asr_model: "x-asr-zh-en" }}
+      />,
+    );
+    const modelSelect = screen.getByRole("combobox", { name: "本地 ASR 模型" });
+    expect(modelSelect).toHaveValue("x-asr-zh-en");
+    await user.selectOptions(screen.getByRole("combobox", { name: "字幕来源" }), "captions");
+    expect(screen.getByRole("combobox", { name: "本地 ASR 模型" })).toBeDisabled();
+    expect(readState().asr_model).toBe("x-asr-zh-en");
+  });
+
+  it("clears asr_model when switching a local selection to cloud or auto", async () => {
+    const user = userEvent.setup();
+    render(
+      <OptionsHarness
+        options={makeOptions()}
+        initial={{ ...DEFAULT_TASK_OPTIONS, asr_provider: "local_cpu", asr_model: "x-asr-zh-en" }}
+      />,
+    );
+    const asr = screen.getByRole("combobox", { name: "ASR 方式" });
+    await user.selectOptions(asr, "cloud");
+    expect(screen.queryByRole("combobox", { name: "本地 ASR 模型" })).not.toBeInTheDocument();
+    expect(readState().asr_provider).toBe("cloud");
+    expect(readState().asr_model).toBeNull();
+
+    await user.selectOptions(asr, "local_cpu");
+    await user.selectOptions(screen.getByRole("combobox", { name: "本地 ASR 模型" }), "tiny");
+    expect(readState().asr_model).toBe("tiny");
+    await user.selectOptions(asr, "auto");
+    expect(readState().asr_provider).toBe("auto");
+    expect(readState().asr_model).toBeNull();
+  });
+
+  it("disables uninstalled models and keeps a stale asr_model visible via withCurrent", () => {
+    render(
+      <OptionsHarness
+        options={makeOptions()}
+        initial={{ ...DEFAULT_TASK_OPTIONS, asr_provider: "local_cpu", asr_model: "legacy-local-model" }}
+      />,
+    );
+    const modelSelect = screen.getByRole("combobox", { name: "本地 ASR 模型" });
+    expect(modelSelect).toHaveValue("legacy-local-model");
+    expect(within(modelSelect).getByRole("option", { name: "legacy-local-model" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "X-ASR 中英（带标点）（未安装）" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Qwen3-ASR 0.6B（未安装）" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "SenseVoice Small" })).toBeEnabled();
+  });
+
+  it("shows the local model selector under auto when cloud ASR is unavailable", async () => {
+    const user = userEvent.setup();
+    const base = makeOptions();
+    const options = makeOptions({
+      capabilities: { ...base.capabilities, cloud_asr_configured: false },
+    });
+    render(
+      <OptionsHarness
+        options={options}
+        initial={{ ...DEFAULT_TASK_OPTIONS, asr_provider: "local_cpu", asr_model: "sensevoice-small" }}
+      />,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "ASR 方式" }), "auto");
+    expect(readState().asr_provider).toBe("auto");
+    expect(readState().asr_model).toBe("sensevoice-small");
+    expect(await screen.findByRole("combobox", { name: "本地 ASR 模型" })).toHaveValue("sensevoice-small");
+  });
+
+  it("falls back to the cloud ASR provider availability when capabilities look configured", () => {
+    const base = makeOptions();
+    const options = makeOptions({
+      asr_providers: base.asr_providers.map((provider) =>
+        provider.value === "cloud" ? { ...provider, available: false, reason: "未配置" } : provider,
+      ),
+    });
+    render(
+      <OptionsHarness
+        options={options}
+        initial={{ ...DEFAULT_TASK_OPTIONS, asr_provider: "auto", asr_model: "sensevoice-small" }}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: "本地 ASR 模型" })).toHaveValue("sensevoice-small");
+  });
+
+  it("hints CPU inference when a sherpa model is selected for local GPU", () => {
+    render(
+      <OptionsHarness
+        options={makeOptions()}
+        initial={{ ...DEFAULT_TASK_OPTIONS, asr_provider: "local_gpu", asr_model: "sensevoice-small" }}
+      />,
+    );
+    expect(screen.getByText(/sherpa 模型仅使用 CPU 推理/)).toBeInTheDocument();
+  });
+
+  it("does not show the sherpa CPU hint for Whisper models", () => {
+    render(
+      <OptionsHarness
+        options={makeOptions()}
+        initial={{ ...DEFAULT_TASK_OPTIONS, asr_provider: "local_gpu", asr_model: "small" }}
+      />,
+    );
+    expect(screen.queryByText(/sherpa 模型仅使用 CPU 推理/)).not.toBeInTheDocument();
+  });
 });

@@ -24,7 +24,7 @@ GitHub Release 另附三个校验和文件：`SHA256SUMS-linux.txt`、`SHA256SUM
 - 内置 `resources/ffmpeg/ffmpeg[.exe]` 与 `ffprobe[.exe]`（含 libass、libx264）；
 - `LICENSE`、`THIRD_PARTY_NOTICES.md`、`ffmpeg/VERSION.txt` 与各平台第三方许可文件。
 
-> 包体积较大是内置 ffmpeg + 本地 ASR 依赖（ctranslate2 / av / onnxruntime）的结果；faster-whisper 模型不随包分发，首次本地 ASR 会下载。
+> 包体积较大是内置 ffmpeg + 本地 ASR 依赖（ctranslate2 / av / onnxruntime / sherpa-onnx）的结果；faster-whisper 与 X-ASR / SenseVoice / Qwen3-ASR 模型均不随包分发，需要在「设置 → 运行环境」按需下载。sherpa-onnx 模型固定使用 CPU 推理，Qwen3-ASR 解压后约 938 MB。
 
 ## 2. Windows 使用
 
@@ -191,7 +191,7 @@ pnpm --dir desktop exec electron-builder --linux --publish never
 | Windows 无法启动（SmartScreen） | 更多信息 → 仍要运行；或按 §4.4 配置签名 |
 | macOS 提示“已损坏/无法验证开发者” | 系统设置 → 隐私与安全性 → 仍要打开；或 `xattr -dr com.apple.quarantine /Applications/Video\ Translator.app` |
 | Linux 启动报缺少 GTK/ATK 库 | 安装 GTK/ATK 运行库：Ubuntu 24.04+ 用 `libgtk-3-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libnss3 libxss1 libgbm1 libasound2t64`；旧版用不含 `t64` 的包名 |
-| 任务卡在 ASR | 首次本地 ASR 会下载模型；检查磁盘与网络；设置页可改用云 ASR |
+| 任务卡在 ASR | 检查所选本地模型是否已在「设置 → 运行环境」安装；模型被删除/更新时任务会提示暂不可用；检查磁盘与网络；设置页可改用云 ASR |
 | 字幕硬压失败 | 检查内置 ffmpeg 是否含 libass：`resources/ffmpeg/ffmpeg -hide_banner -filters`（Windows：`resources\ffmpeg\ffmpeg.exe -hide_banner -filters \| findstr ass`）确认输出含 `ass`；查看任务日志 |
 | 端口/浏览器问题 | 桌面版使用随机本地端口，无需固定 8080；源码模式默认 8080 |
 

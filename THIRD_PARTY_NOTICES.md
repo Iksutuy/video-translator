@@ -29,6 +29,32 @@ project's own non-commercial license.
   source offer required by the GPL. The project does not claim ownership of
   FFmpeg or its codecs.
 
+## Local ASR models and runtime
+
+Local ASR models are downloaded on demand into the user data directory and are
+not part of the desktop installer. Their weights remain under their upstream
+licenses; the downloader pins the archive URL, size and SHA-256 and stores the
+model metadata alongside the installed files.
+
+- **sherpa-onnx** (Python package and runtime): Apache-2.0,
+  <https://github.com/k2-fsa/sherpa-onnx>.
+- **X-ASR-zh-en** (`x-asr-zh-en`): Apache-2.0,
+  <https://huggingface.co/GilgameshWind/X-ASR-zh-en>; converted archive:
+  <https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>.
+- **SenseVoice-Small** (`sensevoice-small`): FunASR Model License v1.1
+  (commercial use permitted under its conditions; retain attribution and the
+  SenseVoiceSmall name),
+  <https://github.com/QwenAudio/SenseVoice/blob/main/MODEL_LICENSE.md> and
+  <https://huggingface.co/FunAudioLLM/SenseVoiceSmall>; sherpa-onnx archive at
+  <https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>.
+- **Qwen3-ASR-0.6B** (`qwen3-asr-0.6b`): Apache-2.0,
+  <https://huggingface.co/Qwen/Qwen3-ASR-0.6B>; sherpa-onnx archive at
+  <https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>.
+- **faster-whisper** runtime: MIT; Whisper model weights and converted
+  checkpoints are distributed under their upstream MIT licenses, including
+  `Systran/faster-whisper-*` and `mobiuslabsgmbh/faster-whisper-large-v3-turbo`.
+- **filelock**: MIT, used for cross-process model lock files.
+
 ## Python and JavaScript dependencies
 
 Python dependencies are declared in `pyproject.toml` / `uv.lock`; frontend and

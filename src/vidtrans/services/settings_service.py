@@ -43,7 +43,12 @@ PROVIDER_DEFAULTS: dict[str, dict[str, Any]] = {
         "response_format": "mp3",
         "voice": "",
     },
-    "local_asr": {"device": "auto", "model": "small", "compute_type": "auto"},
+    "local_asr": {
+        "device": "auto",
+        "model": "small",
+        "compute_type": "auto",
+        "cpu_threads": 0,
+    },
     "upload": {
         "backend": "local",
         "local": {"root": ""},

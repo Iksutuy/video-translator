@@ -347,7 +347,7 @@ def collect_checks(
 
     Required checks are ffmpeg, ffprobe, libass, libx264, yt-dlp, a writable
     data directory, free disk, available memory and a CJK font; they decide
-    ``ok``. CUDA, NVENC and VideoToolbox are optional capability reports.
+    ``ok``. CPU, CUDA, NVENC and VideoToolbox are optional capability reports.
     Binaries are resolved through :mod:`vidtrans.runtime.resolver` and the
     resolved yt-dlp is executed (``--version``) instead of only checking that
     the Python module is importable.
@@ -661,6 +661,25 @@ def collect_checks(
             detail="" if font_match else f"font not found: {requested_font}",
             path=font_match.path if font_match else None,
             source=_host_source(font_match is not None),
+        )
+    )
+
+    # Optional CPU report for local ASR thread defaults (leave one core for the
+    # OS/UI; never part of the required gate).
+    logical_cores = os.cpu_count() or 1
+    checks.append(
+        _check(
+            "cpu",
+            True,
+            {
+                "logical_cores": logical_cores,
+                "recommended_threads": max(1, logical_cores - 1),
+            },
+            label="CPU",
+            required=False,
+            detail="",
+            path=None,
+            source="system",
         )
     )
 

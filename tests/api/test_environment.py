@@ -16,6 +16,9 @@ from vidtrans.api.app import create_app
 from vidtrans.api.routers import environment as environment_router
 from vidtrans.config import Settings
 from vidtrans.domain.errors import NotFoundError, ValidationError
+from vidtrans.runtime import models
+from vidtrans.runtime import status as runtime_status
+from vidtrans.runtime.resolver import ResolvedTool
 
 
 def _status_stub() -> dict[str, Any]:
@@ -234,3 +237,83 @@ def test_mutation_errors_map_to_api_status_codes(
     no_version = client.post("/api/v1/environment/tools/yt-dlp/activate", json={})
     assert no_version.status_code == 400
     assert no_version.json()["code"] == "validation_error"
+
+
+def test_environment_lists_all_catalog_models(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(tool: str) -> ResolvedTool:
+        return ResolvedTool(
+            tool=tool,
+            source="missing",
+            path=None,
+            command=(),
+            ok=False,
+            message=f"{tool} not found",
+        )
+
+    monkeypatch.setattr(runtime_status, "resolve_ytdlp", lambda *a, **k: missing("yt-dlp"))
+    monkeypatch.setattr(runtime_status, "resolve_ffmpeg", lambda *a, **k: missing("ffmpeg"))
+    monkeypatch.setattr(runtime_status, "resolve_ffprobe", lambda *a, **k: missing("ffprobe"))
+    monkeypatch.setattr(
+        "vidtrans.cli.collect_checks",
+        lambda *a, **k: {"ok": True, "required_failures": [], "warnings": [], "checks": []},
+    )
+    client = _make_client(settings)
+
+    response = client.get("/api/v1/environment")
+    assert response.status_code == 200
+    entries = response.json()["models"]
+    assert [entry["name"] for entry in entries] == [
+        "tiny",
+        "base",
+        "small",
+        "medium",
+        "large-v3",
+        "large-v3-turbo",
+        "x-asr-zh-en",
+        "sensevoice-small",
+        "qwen3-asr-0.6b",
+    ]
+    by_name = {entry["name"]: entry for entry in entries}
+    assert by_name["large-v3-turbo"]["kind"] == "whisper"
+    assert by_name["large-v3-turbo"]["revision"] == (
+        "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"
+    )
+    assert by_name["x-asr-zh-en"]["kind"] == "sherpa_x_asr"
+    assert by_name["x-asr-zh-en"]["languages"] == ["zh", "en"]
+    assert by_name["sensevoice-small"]["kind"] == "sherpa_sense_voice"
+    assert by_name["qwen3-asr-0.6b"]["kind"] == "sherpa_qwen3_asr"
+    for entry in entries:
+        assert {
+            "name",
+            "label",
+            "installed",
+            "size_bytes",
+            "download_bytes",
+            "revision",
+            "installed_at",
+            "kind",
+            "languages",
+            "license",
+            "notes",
+        } <= set(entry)
+        assert entry["installed"] is False
+
+
+def test_model_mutation_lock_errors_map_to_validation_error(settings: Settings) -> None:
+    client = _make_client(settings)
+    busy = "模型正在使用或被其他任务占用，请稍后重试"
+    with models.model_lease(settings, "small"):
+        download = client.post("/api/v1/environment/models/small/download")
+        assert download.status_code == 400
+        assert download.json()["code"] == "validation_error"
+        assert download.json()["message"] == busy
+        delete = client.delete("/api/v1/environment/models/small")
+        assert delete.status_code == 400
+        assert delete.json()["code"] == "validation_error"
+        assert delete.json()["message"] == busy
+
+    after = client.delete("/api/v1/environment/models/small")
+    assert after.status_code == 404
+    assert after.json()["code"] == "not_found"

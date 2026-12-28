@@ -1,4 +1,5 @@
 import type { EnvironmentCheck, EnvironmentStatus } from "../api/types";
+import { formatCheckValue } from "../lib/format";
 import { RefreshIcon, WarningIcon } from "./icons";
 import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
@@ -26,7 +27,7 @@ function FailedCheckItem({ check, tone }: { check: EnvironmentCheck; tone: "requ
     tone === "required"
       ? "border-pop-line bg-error-container text-on-error-container"
       : "border-pop-line bg-warning-container text-on-warning-container";
-  const valueText = check.value === null || check.value === undefined ? "" : String(check.value);
+  const valueText = formatCheckValue(check.value);
   const detailText = check.detail || valueText;
   return (
     <li className={`rounded-field border-2 p-3 ${containerClasses}`}>

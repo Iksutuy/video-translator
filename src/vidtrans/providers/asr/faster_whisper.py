@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -31,56 +32,64 @@ class FasterWhisperProvider:
         self._model_factory = model_factory
         self._cuda_detector = cuda_detector
         self._model_dir = str(model_dir) if model_dir else None
-        self._cpu_threads = cpu_threads
+        self._cpu_threads = cpu_threads if cpu_threads and cpu_threads > 0 else None
         self._model: Any | None = None
+        self._model_lock = threading.Lock()
         self.warnings: list[str] = []
 
     def _load_model(self) -> Any:
         if self._model is not None:
             return self._model
+        with self._model_lock:
+            if self._model is not None:
+                return self._model
 
-        cuda = bool(self._cuda_detector())
-        if self.device == "cuda" and not cuda:
-            raise AsrUnavailableError("未检测到可用的 CUDA 设备，请改用云 ASR 或本地 CPU")
-        use_cuda = self.device == "cuda" or (self.device == "auto" and cuda)
-        if self.device == "auto" and not cuda:
-            use_cuda = False
-        device_name = "cuda" if use_cuda else "cpu"
-        if self.compute_type == "auto":
-            compute_type = "float16" if use_cuda else "int8"
-        else:
-            compute_type = self.compute_type
-
-        factory = self._model_factory
-        if factory is None:
-            try:
-                from faster_whisper import WhisperModel
-            except Exception as exc:  # noqa: BLE001
-                raise AsrUnavailableError("未安装 faster-whisper，请运行 uv sync") from exc
-            factory = WhisperModel
-
-        def build(dev: str, ctype: str) -> Any:
-            kwargs: dict[str, Any] = {
-                "device": dev,
-                "compute_type": ctype,
-            }
-            if self._model_dir:
-                kwargs["download_root"] = self._model_dir
-            if self._cpu_threads:
-                kwargs["cpu_threads"] = self._cpu_threads
-            return factory(self.model_name, **kwargs)
-
-        try:
-            self._model = build(device_name, compute_type)
-        except Exception as exc:  # noqa: BLE001
-            if self.device == "auto" and device_name == "cuda":
-                self.warnings.append("CUDA 模型加载失败，已回退到 CPU int8")
-                try:
-                    self._model = build("cpu", "int8")
-                except Exception as cpu_exc:  # noqa: BLE001
-                    raise AsrUnavailableError("本地 ASR 模型加载失败", detail=str(cpu_exc)) from cpu_exc
+            cuda = bool(self._cuda_detector())
+            if self.device == "cuda" and not cuda:
+                raise AsrUnavailableError("未检测到可用的 CUDA 设备，请改用云 ASR 或本地 CPU")
+            use_cuda = self.device == "cuda" or (self.device == "auto" and cuda)
+            if self.device == "auto" and not cuda:
+                use_cuda = False
+            device_name = "cuda" if use_cuda else "cpu"
+            if self.compute_type == "auto":
+                compute_type = "float16" if use_cuda else "int8"
             else:
-                raise AsrUnavailableError("本地 ASR 模型加载失败", detail=str(exc)) from exc
+                compute_type = self.compute_type
+
+            factory = self._model_factory
+            if factory is None:
+                try:
+                    from faster_whisper import WhisperModel
+                except Exception as exc:  # noqa: BLE001
+                    raise AsrUnavailableError("未安装 faster-whisper，请运行 uv sync") from exc
+                factory = WhisperModel
+
+            def build(dev: str, ctype: str) -> Any:
+                kwargs: dict[str, Any] = {
+                    "device": dev,
+                    "compute_type": ctype,
+                }
+                if self._model_dir:
+                    kwargs["download_root"] = self._model_dir
+                if self._cpu_threads:
+                    kwargs["cpu_threads"] = self._cpu_threads
+                return factory(self.model_name, **kwargs)
+
+            try:
+                self._model = build(device_name, compute_type)
+            except Exception as exc:  # noqa: BLE001
+                if self.device == "auto" and device_name == "cuda":
+                    self.warnings.append("CUDA 模型加载失败，已回退到 CPU int8")
+                    try:
+                        self._model = build("cpu", "int8")
+                    except Exception as cpu_exc:  # noqa: BLE001
+                        raise AsrUnavailableError(
+                            "本地 ASR 模型加载失败", detail=str(cpu_exc)
+                        ) from cpu_exc
+                else:
+                    raise AsrUnavailableError(
+                        "本地 ASR 模型加载失败", detail=str(exc)
+                    ) from exc
         return self._model
 
     def transcribe(

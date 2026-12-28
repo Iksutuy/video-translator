@@ -49,10 +49,17 @@ def test_heartbeat_thread_renews_lease(session_factory, settings) -> None:
     heartbeat = HeartbeatThread(repo, task.id, "worker-1", 0.03)
     heartbeat.start()
     try:
-        time.sleep(0.15)
+        # macOS runners can schedule the first heartbeat noticeably later than
+        # the 0.1s minimum interval; poll until the lease visibly advances.
+        renewed = None
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            renewed = repo.require_task(task.id).heartbeat_at
+            if renewed and initial and renewed > initial:
+                break
+            time.sleep(0.02)
     finally:
         heartbeat.stop()
-    renewed = repo.require_task(task.id).heartbeat_at
     assert renewed and initial and renewed >= initial
     assert renewed > initial
 

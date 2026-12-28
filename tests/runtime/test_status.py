@@ -174,7 +174,16 @@ def test_status_matches_contract_and_probes_resolved_tools(
         "small",
         "medium",
         "large-v3",
+        "large-v3-turbo",
+        "x-asr-zh-en",
+        "sensevoice-small",
+        "qwen3-asr-0.6b",
     ]
+    models_by_name = {entry["name"]: entry for entry in data["models"]}
+    assert models_by_name["large-v3-turbo"]["kind"] == "whisper"
+    assert models_by_name["x-asr-zh-en"]["kind"] == "sherpa_x_asr"
+    assert models_by_name["x-asr-zh-en"]["languages"] == ["zh", "en"]
+    assert {"kind", "languages", "license", "notes"} <= set(models_by_name["x-asr-zh-en"])
     assert any(call[-1] == "--version" and call[0] == str(fake_ytdlp) for call in runner.calls)
     assert any(call[-1] == "-version" and call[0] == str(fake_ffprobe) for call in runner.calls)
 
