@@ -106,12 +106,21 @@ def test_download_host_whitelists() -> None:
 
 
 def test_whisper_model_catalog_pins_revisions_sizes_and_lfs_hashes() -> None:
-    assert list(catalog.WHISPER_MODELS) == ["tiny", "base", "small", "medium", "large-v3"]
+    assert list(catalog.WHISPER_MODELS) == [
+        "tiny",
+        "base",
+        "small",
+        "medium",
+        "large-v3",
+        "large-v3-turbo",
+    ]
     for name, revision in MODEL_REVISIONS.items():
         model = catalog.get_whisper_model(name)
         assert model is not None
         assert model.name == name
         assert model.label
+        assert model.kind == "whisper"
+        assert list(model.languages) == ["多语言"]
         assert model.repo_id == f"Systran/faster-whisper-{name}"
         assert model.revision == revision
         assert model.size_bytes > 0
@@ -120,3 +129,124 @@ def test_whisper_model_catalog_pins_revisions_sizes_and_lfs_hashes() -> None:
     assert catalog.get_whisper_model("turbo") is None
     assert catalog.WHISPER_MODELS["small"].size_bytes > catalog.WHISPER_MODELS["base"].size_bytes
     assert catalog.WHISPER_MODELS["large-v3"].size_bytes > catalog.WHISPER_MODELS["medium"].size_bytes
+
+
+def test_large_v3_turbo_whisper_model_is_pinned() -> None:
+    model = catalog.get_whisper_model("large-v3-turbo")
+    assert model is not None
+    assert model.name == "large-v3-turbo"
+    assert model.label
+    assert model.kind == "whisper"
+    assert model.languages
+    assert model.repo_id == "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+    assert model.revision == "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"
+    assert model.size_bytes == 1_621_668_947
+    assert model.lfs_sha256["model.bin"] == (
+        "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+    )
+    assert re.fullmatch(r"[0-9a-f]{64}", model.lfs_sha256["model.bin"])
+
+
+def test_sherpa_asr_catalog_pins_archives_hashes_sizes_and_required_files() -> None:
+    expected = {
+        "x-asr-zh-en": {
+            "kind": "sherpa_x_asr",
+            "version": "2026-06-03",
+            "archive_name": (
+                "sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03.tar.bz2"
+            ),
+            "size_bytes": 136_396_739,
+            "sha256": "5d02c36d7b44e886b7c8f0d8e051f8713acab96c264bb6ef9e718be39a6a2224",
+            "languages": ["zh", "en"],
+            "required_files": (
+                "encoder*.int8.onnx",
+                "decoder*.onnx",
+                "joiner*.int8.onnx",
+                "tokens.txt",
+            ),
+        },
+        "sensevoice-small": {
+            "kind": "sherpa_sense_voice",
+            "version": "2025-09-09",
+            "archive_name": (
+                "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
+            ),
+            "size_bytes": 165_783_878,
+            "sha256": "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63",
+            "languages": ["zh", "en", "ja", "ko", "yue"],
+            "required_files": ("model.int8.onnx", "tokens.txt"),
+        },
+        "qwen3-asr-0.6b": {
+            "kind": "sherpa_qwen3_asr",
+            "version": "2026-03-25",
+            "archive_name": "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2",
+            "size_bytes": 878_702_423,
+            "sha256": "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
+            "languages": ["多语言（52 种）"],
+            "required_files": (
+                "conv_frontend.onnx",
+                "encoder.int8.onnx",
+                "decoder.int8.onnx",
+                "tokenizer/",
+            ),
+        },
+    }
+    assert (
+        catalog.SHERPA_ASR_BASE
+        == "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+    )
+    for name, values in expected.items():
+        spec = catalog.get_asr_model(name)
+        assert spec is not None
+        assert spec.name == name
+        assert spec.label
+        assert spec.kind == values["kind"]
+        assert spec.version == values["version"]
+        assert spec.archive_name == values["archive_name"]
+        assert spec.url == catalog.SHERPA_ASR_BASE + spec.archive_name
+        assert spec.size_bytes == values["size_bytes"]
+        assert spec.sha256 == values["sha256"]
+        assert re.fullmatch(r"[0-9a-f]{64}", spec.sha256)
+        assert list(spec.languages) == values["languages"]
+        assert spec.license
+        assert spec.notes
+        assert spec.required_files == values["required_files"]
+        assert catalog.get_sherpa_model(name) is spec
+        assert catalog.model_kind(name) == values["kind"]
+    assert "github.com" in catalog.TOOL_DOWNLOAD_HOSTS
+    assert "release-assets.githubusercontent.com" in catalog.TOOL_DOWNLOAD_HOSTS
+
+
+def test_asr_model_catalog_order_and_lookup() -> None:
+    ordered = catalog.list_asr_models()
+    assert [spec.name for spec in ordered] == [
+        "tiny",
+        "base",
+        "small",
+        "medium",
+        "large-v3",
+        "large-v3-turbo",
+        "x-asr-zh-en",
+        "sensevoice-small",
+        "qwen3-asr-0.6b",
+    ]
+    assert [spec.kind for spec in ordered] == [
+        "whisper",
+        "whisper",
+        "whisper",
+        "whisper",
+        "whisper",
+        "whisper",
+        "sherpa_x_asr",
+        "sherpa_sense_voice",
+        "sherpa_qwen3_asr",
+    ]
+    for spec in ordered:
+        assert spec.label
+        assert spec.languages
+        assert catalog.get_asr_model(spec.name) is spec
+        assert catalog.model_kind(spec.name) == spec.kind
+    assert catalog.get_asr_model("../evil") is None
+    assert catalog.get_asr_model("turbo") is None
+    assert catalog.model_kind("turbo") is None
+    assert catalog.get_sherpa_model("small") is None

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, getErrorMessage } from "../../api/client";
 import type { EnvironmentStatus, RuntimeSource } from "../../api/types";
-import { formatBytes } from "../../lib/format";
+import { asrModelKindLabel, formatModelLanguages } from "../../lib/asrModels";
+import { formatBytes, formatCheckValue } from "../../lib/format";
 import {
   CheckIcon,
   DownloadIcon,
@@ -25,6 +26,7 @@ const SOURCE_LABELS: Record<RuntimeSource, string> = {
   path: "PATH",
   dev: "开发环境",
   missing: "未找到",
+  system: "系统",
 };
 
 type DeleteTarget =
@@ -231,37 +233,40 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
           </div>
         ) : null}
         <ul className="mt-4 flex flex-col gap-2">
-          {status.checks.map((check) => (
-            <li
-              key={check.name}
-              className="flex flex-wrap items-start justify-between gap-2 rounded-field border-2 border-pop-line bg-surface-container-lowest p-3"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold text-on-surface">{check.label || check.name}</p>
-                <p className="mt-0.5 break-words text-pop-label text-on-surface-variant">
-                  {[check.value, check.detail, check.path].filter(Boolean).join(" · ")}
-                  {check.value || check.detail || check.path ? " · " : ""}
-                  来源：{sourceLabel(check.source)}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Chip tone="neutral">{check.required ? "必需" : "可选"}</Chip>
-                {check.ok ? (
-                  <Chip tone="success" icon={<CheckIcon className="size-3.5" />}>
-                    通过
-                  </Chip>
-                ) : check.required ? (
-                  <Chip tone="error" icon={<WarningIcon className="size-3.5" />}>
-                    未通过
-                  </Chip>
-                ) : (
-                  <Chip tone="warning" icon={<WarningIcon className="size-3.5" />}>
-                    警告
-                  </Chip>
-                )}
-              </div>
-            </li>
-          ))}
+          {status.checks.map((check) => {
+            const parts = [formatCheckValue(check.value), check.detail, check.path].filter(Boolean);
+            return (
+              <li
+                key={check.name}
+                className="flex flex-wrap items-start justify-between gap-2 rounded-field border-2 border-pop-line bg-surface-container-lowest p-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-on-surface">{check.label || check.name}</p>
+                  <p className="mt-0.5 break-words text-pop-label text-on-surface-variant">
+                    {parts.join(" · ")}
+                    {parts.length > 0 ? " · " : ""}
+                    来源：{sourceLabel(check.source)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Chip tone="neutral">{check.required ? "必需" : "可选"}</Chip>
+                  {check.ok ? (
+                    <Chip tone="success" icon={<CheckIcon className="size-3.5" />}>
+                      通过
+                    </Chip>
+                  ) : check.required ? (
+                    <Chip tone="error" icon={<WarningIcon className="size-3.5" />}>
+                      未通过
+                    </Chip>
+                  ) : (
+                    <Chip tone="warning" icon={<WarningIcon className="size-3.5" />}>
+                      警告
+                    </Chip>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       </Card>
 
@@ -452,11 +457,18 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
           本地 ASR 模型
         </h2>
         <p className="mt-1 text-pop-label text-on-surface-variant">
-          faster-whisper 本地模型；下载安装后可离线使用，删除后需重新下载。
+          本地 ASR 模型（Whisper / X-ASR / SenseVoice / Qwen3-ASR）；下载安装后可离线使用，删除后需重新下载。
         </p>
         <ul className="mt-4 flex flex-col gap-2">
           {status.models.map((model) => {
             const downloadKey = `download:${model.name}`;
+            const kindLabel = asrModelKindLabel(model.kind);
+            const languageText = formatModelLanguages(model.languages);
+            const metaParts = [
+              kindLabel ? `类型：${kindLabel}` : null,
+              languageText ? `语言：${languageText}` : null,
+              model.license ? `许可：${model.license}` : null,
+            ].filter(Boolean);
             return (
               <li
                 key={model.name}
@@ -476,6 +488,12 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
                       </Chip>
                     )}
                   </p>
+                  {metaParts.length > 0 ? (
+                    <p className="mt-1 text-pop-label text-on-surface-variant">{metaParts.join(" · ")}</p>
+                  ) : null}
+                  {model.notes ? (
+                    <p className="mt-1 text-pop-label text-on-surface-variant">{model.notes}</p>
+                  ) : null}
                   <p className="mt-1 text-pop-label text-on-surface-variant">
                     {model.installed
                       ? `已占用 ${formatBytes(model.size_bytes)}`

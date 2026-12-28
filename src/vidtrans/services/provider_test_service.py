@@ -24,6 +24,8 @@ from vidtrans.providers.upload.factory import (
     WebDavConfig,
     build_uploader,
 )
+from vidtrans.runtime.catalog import get_asr_model, model_kind
+from vidtrans.runtime.models import installed_model_path
 from vidtrans.services.settings_service import SettingsService
 
 
@@ -93,6 +95,36 @@ def _native_asr_check(config: dict[str, Any]) -> dict[str, Any]:
     return _result(True, "配置完整（未实际调用语音识别服务）")
 
 
+def _local_asr_check(settings: Settings, config: dict[str, Any]) -> dict[str, Any]:
+    """Check readiness of the configured local ASR model family.
+
+    Whisper keeps the faster-whisper import check and auto-download message
+    when no managed copy is installed; sherpa-onnx models must be installed
+    and importable, and never require CUDA.
+    """
+    model_name = str(config.get("model") or "small")
+    spec = get_asr_model(model_name)
+    if spec is None:
+        return _result(False, f"未知的本地 ASR 模型: {model_name}")
+    kind = model_kind(model_name) or getattr(spec, "kind", "whisper")
+    installed = installed_model_path(settings, model_name)
+    if kind == "whisper":
+        if config.get("device") == "cuda" and not _cuda_available():
+            return _result(False, "指定了 CUDA 但当前环境未检测到 GPU")
+        if importlib.util.find_spec("faster_whisper") is None:
+            return _result(False, "未安装 faster-whisper")
+        if installed is None:
+            return _result(True, "本地 ASR 可用（首次使用会下载模型）")
+        return _result(True, "本地 ASR 可用（模型已安装）")
+    if installed is None:
+        return _result(
+            False, f"本地模型 {model_name} 未安装，请先在 设置 → 运行环境 下载"
+        )
+    if importlib.util.find_spec("sherpa_onnx") is None:
+        return _result(False, "未安装 sherpa-onnx")
+    return _result(True, "本地 ASR 可用（Sherpa 模型已安装，CPU 推理）")
+
+
 def _native_tts_check(
     config: dict[str, Any], client_factory: Callable[..., Any] | None
 ) -> dict[str, Any]:
@@ -137,12 +169,7 @@ def _run_provider_test(
             return _native_tts_check(config, client_factory)
         return _models_list_check(config, client_factory)
     if provider == "local_asr":
-        config = service.get_provider("local_asr")
-        if config.get("device") == "cuda" and not _cuda_available():
-            return _result(False, "指定了 CUDA 但当前环境未检测到 GPU")
-        if importlib.util.find_spec("faster_whisper") is None:
-            return _result(False, "未安装 faster-whisper")
-        return _result(True, "本地 ASR 可用（首次使用会下载模型）")
+        return _local_asr_check(settings, service.get_provider("local_asr"))
     if provider == "upload":
         config = service.get_provider("upload")
         backend = str(config.get("backend") or "local")

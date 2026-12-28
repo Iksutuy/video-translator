@@ -20,6 +20,8 @@ PACKAGES = [
     "yt_dlp",
     "webdav4",
     "faster_whisper",
+    "sherpa_onnx",
+    "filelock",
     "ctranslate2",
     "tokenizers",
     "huggingface_hub",

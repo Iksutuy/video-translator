@@ -150,3 +150,31 @@ def test_set_provider_normalizes_blank_provider_id_and_keeps_legacy_payloads(
     service.set_provider("local_asr", {"device": "cpu"})
     assert service.get_provider("local_asr")["device"] == "cpu"
     assert service.public_settings()["providers"]["llm"]["api_key"] == SECRET_MASK
+
+
+def test_local_asr_default_includes_cpu_threads(service: SettingsService) -> None:
+    assert service.get_provider("local_asr") == {
+        "device": "auto",
+        "model": "small",
+        "compute_type": "auto",
+        "cpu_threads": 0,
+    }
+
+
+def test_legacy_local_asr_settings_gain_cpu_threads_default(
+    service: SettingsService,
+    repository: SettingsRepository,
+) -> None:
+    repository.set_json("provider:local_asr", {"device": "cpu", "model": "medium"})
+    config = service.get_provider("local_asr")
+    assert config == {
+        "device": "cpu",
+        "model": "medium",
+        "compute_type": "auto",
+        "cpu_threads": 0,
+    }
+
+    service.set_provider("local_asr", {"device": "cpu", "cpu_threads": 4})
+    stored = service.get_provider("local_asr")
+    assert stored["cpu_threads"] == 4
+    assert stored["compute_type"] == "auto"

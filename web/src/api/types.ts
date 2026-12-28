@@ -80,9 +80,18 @@ export interface AsrProviderOption {
   reason?: string | null;
 }
 
+/** Model family reported by the runtime ASR catalog. */
+export type LocalAsrModelKind = "whisper" | "sherpa_x_asr" | "sherpa_sense_voice" | "sherpa_qwen3_asr";
+
 export interface LocalAsrModel {
   id: string;
   label: string;
+  /** Model family; absent on older backends. */
+  kind?: LocalAsrModelKind | null;
+  /** Short language labels supported by the model, e.g. `["zh", "en"]`. */
+  languages?: string[] | null;
+  /** Whether the model is already installed locally; absent on older backends. */
+  installed?: boolean;
 }
 
 export interface StylePresetOption {
@@ -268,6 +277,8 @@ export interface LocalAsrSettings {
   device: string;
   model: string;
   compute_type: string;
+  /** Inference threads (0 = automatic); shared by Whisper `cpu_threads` and sherpa `num_threads`. */
+  cpu_threads: number;
 }
 
 export interface UploadProviderSettings {
@@ -378,7 +389,56 @@ export interface ModelFetchResponse {
 }
 
 /** Where a resolved runtime tool/binary came from. */
-export type RuntimeSource = "bundled" | "managed" | "env" | "path" | "dev" | "missing";
+export type RuntimeSource = "bundled" | "managed" | "env" | "path" | "dev" | "missing" | "system";
+
+/** Structured value reported by the optional CPU preflight check. */
+export interface CpuCheckValue {
+  /** Logical CPU cores reported by the host. */
+  logical_cores: number;
+  /** Recommended inference thread count derived from the host CPU. */
+  recommended_threads: number;
+}
+
+/** Structured value reported by the disk-space check. */
+export interface DiskCheckValue {
+  /** Filesystem path whose free space was measured. */
+  path?: string | null;
+  free_bytes: number;
+  total_bytes: number;
+  /** Minimum free space required to proceed. */
+  required_bytes?: number;
+}
+
+/** Structured value reported by the memory check. */
+export interface MemoryCheckValue {
+  available_bytes: number;
+  total_bytes: number;
+  /** Minimum available memory required to proceed. */
+  required_bytes?: number;
+}
+
+/** Structured value reported by the CJK font check. */
+export interface FontCheckValue {
+  /** Requested font family, or a configured flag on older payloads. */
+  configured: string | boolean;
+  /** Matched family name, match flag, or null when the font was not found. */
+  found: string | boolean | null;
+  /** Matched font file path, when found. */
+  path?: string | null;
+  /** True when the configured font was missing and a fallback family was used. */
+  fallback?: boolean;
+}
+
+/** Value reported by an environment check: a scalar or a structured payload. */
+export type EnvironmentCheckValue =
+  | string
+  | number
+  | boolean
+  | CpuCheckValue
+  | DiskCheckValue
+  | MemoryCheckValue
+  | FontCheckValue
+  | null;
 
 /** One environment check row (`GET /api/v1/environment`). */
 export interface EnvironmentCheck {
@@ -386,8 +446,8 @@ export interface EnvironmentCheck {
   label: string;
   ok: boolean;
   required: boolean;
-  /** Resolved value reported by the check (version string, boolean flag, …). */
-  value: string | number | boolean | null;
+  /** Resolved value reported by the check (version string, boolean flag, structured CPU data, …). */
+  value: EnvironmentCheckValue;
   detail: string;
   path: string | null;
   source: RuntimeSource;
@@ -440,6 +500,14 @@ export interface EnvironmentModel {
   download_bytes: number;
   revision: string;
   installed_at: string | null;
+  /** Model family; absent on older backends. */
+  kind?: string | null;
+  /** Short language labels supported by the model, e.g. `["zh", "en"]`. */
+  languages?: string[] | null;
+  /** License identifier reported by the catalog. */
+  license?: string | null;
+  /** Free-form catalog notes (family/size hints). */
+  notes?: string | null;
 }
 
 /** `GET /api/v1/environment` and `GET /api/v1/environment/preflight` response. */

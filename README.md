@@ -1,6 +1,6 @@
 # Video Translator
 
-> **状态（2026-12-28）：0.3.0 已发布（运行环境预检与管理、百炼/火山/DeepSeek 模型预设与自动拉取、百炼/火山原生 ASR/TTS、结构化日志与诊断、设置分页）；三平台构建、解包校验与 GitHub Release 全部成功：[Release v0.3.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.3.0) / [run](https://github.com/Iksutuy/video-translator/actions/runs/52208349844)。Windows/macOS 安装包仍需目标机器人工安装验证；真实百炼/火山/DeepSeek Key、原生语音接口、Cookie、GPU 与 0.3.0 桌面实机验收仍待完成。**
+> **状态（2026-12-28）：0.4.0 开发完成、待发布（本地 X-ASR / SenseVoice / Qwen3-ASR 模型、任务级本地模型选择、推理线程与并发加固）；公开最新仍为 0.3.0。0.3.0 已发布（运行环境预检与管理、百炼/火山/DeepSeek 模型预设与自动拉取、百炼/火山原生 ASR/TTS、结构化日志与诊断、设置分页）；三平台构建、解包校验与 GitHub Release 全部成功：[Release v0.3.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.3.0) / [run](https://github.com/Iksutuy/video-translator/actions/runs/52208349844)。Windows/macOS 安装包仍需目标机器人工安装验证；真实百炼/火山/DeepSeek Key、原生语音接口、Cookie、GPU 与 0.3.0 桌面实机验收仍待完成。**
 
 把 YouTube / 哔哩哔哩链接变成带字幕的视频：
 
@@ -15,7 +15,9 @@
 - **翻译**：OpenAI 兼容 Chat Completions，术语表、上下文、JSON 校验、逐条缓存；译文按显示限制自动拆条 / 重排。设置页可预置百炼/火山/DeepSeek 当前模型与端点，并从 `/models` 自动获取模型列表（失败回退预设）。
 - **云 ASR/TTS**：百炼 Qwen-Audio ASR（句/词级时间戳，需 Workspace ID）、火山方舟 Ark 音频理解 ASR（分片近似时间轴）、百炼 Qwen-Audio TTS、火山豆包语音 TTS 3.0；自定义 OpenAI 兼容 ASR/TTS 继续可用。DeepSeek 按能力仅提供 LLM 预设。
 - **TTS 配音（默认关闭）**：OpenAI 兼容 `/audio/speech` 或百炼/火山原生接口；支持 `replace` 替换原声 / `mix` 混合原声；按 cue 边界分块，`atempo` 限速、重叠警告与元数据。开启但未配置时在 prepare 阶段失败。
-- **运行环境管理**：启动预检 yt-dlp/ffmpeg/ffprobe/libass/libx264/字体/数据目录/磁盘/内存；设置页可下载、启用、回滚、删除受管 yt-dlp、ffmpeg+ffprobe 与本地 faster-whisper 模型；固定 SHA-256 校验、原子安装与白名单主机；修复 PyInstaller 打包版 yt-dlp 调用。
+- **运行环境管理**：启动预检 yt-dlp/ffmpeg/ffprobe/libass/libx264/字体/数据目录/磁盘/内存与可选 CPU 信息；设置页可下载、启用、回滚、删除受管 yt-dlp、ffmpeg+ffprobe 与本地 ASR 模型；固定 SHA-256 校验、原子安装与白名单主机；修复 PyInstaller 打包版 yt-dlp 调用。
+- **本地 ASR 模型**：除 faster-whisper（tiny / base / small / medium / large-v3 / large-v3-turbo）外，新增 **X-ASR-zh-en**（中英带标点，token 时间戳）、**SenseVoice-Small**（中英日韩粤）与 **Qwen3-ASR-0.6B**（约 52 语言/中文方言），后三者通过 sherpa-onnx 在 CPU 本地推理、无需 PyTorch；设置页可选默认模型，任务「高级选项」在本地 ASR 模式下可按任务覆盖；SenseVoice / Qwen3 的时间轴按固定分片近似并显式警告。
+- **线程与并发协调**：`local_asr.cpu_threads`（0–64，Whisper `cpu_threads` / sherpa `num_threads` 共用）；模型下载、删除与推理使用跨进程文件锁和模型租约，正在使用的模型禁止删除/更新，下载/更新中的模型禁止任务加载；运行环境状态操作加跨进程锁；仍保持单 worker 串行任务模型。
 - **可观测性**：每个 HTTP 请求带 `X-Request-ID` 并记录到 JSONL；任务/阶段/worker/provider/环境/设置操作均结构化插桩；`logs/app.jsonl` 轮转、设置页查看与下载、密钥/Cookie/签名 URL 自动脱敏。
 - **设置分页**：模型服务（LLM / 云 ASR / 云 TTS）、本地 ASR、运行环境、下载与上传、通用、日志与诊断；支持 `?tab=` 深链。
 - **上传**：本地目录、S3 兼容存储（boto3）、WebDAV（webdav4）；SSRF 校验 URL 与短链跳转、DNS 公网检查；Cookie 加密存储。
@@ -44,7 +46,7 @@
 - [Pop Material 视觉规范](docs/ui-design.md) 与 [色值令牌](docs/ui-tokens.json)
 - [实施计划](docs/plans/2026-12-27-video-translator-implementation.md) 与 [Phase 0 实测记录](docs/spikes.md)
 - [桌面版与统一发布指南](docs/desktop.md)：Electron 架构、Windows 使用、三平台打包、FFmpeg 打包与签名
-- [发布说明 0.3.0](docs/releases/v0.3.0.md)、[发布说明 0.2.0](docs/releases/v0.2.0.md) 与 [第三方许可说明](THIRD_PARTY_NOTICES.md)
+- [发布说明 0.4.0](docs/releases/v0.4.0.md)、[发布说明 0.3.0](docs/releases/v0.3.0.md)、[发布说明 0.2.0](docs/releases/v0.2.0.md) 与 [第三方许可说明](THIRD_PARTY_NOTICES.md)
 - [发布流程与回滚手册](docs/release-process.md)：版本/标签策略、测试门禁、手动演练、签名、校验和、发布后验证与回滚
 - [部署指南](docs/deployment.md) 与 [用户指南](docs/user-guide.md)
 - 本地实现索引（不进入 Git）：`docs/local/api-index.md`、`docs/local/changes.md`
@@ -151,6 +153,7 @@ uv run vidtrans check
 - fake provider 冒烟：`tests/e2e/test_smoke.py`（真实 HTTP + worker；不依赖 ffmpeg / 网络 / 外部服务）。
 - ffmpeg 集成测试标记为 `integration`，需要 PATH 中存在 ffmpeg / ffprobe；无 ffmpeg 环境自动 skip。
 - 本环境无真实 API Key、YouTube / Bilibili Cookie、NVIDIA / Apple 硬件，Phase 0 项目见 [docs/spikes.md](docs/spikes.md) 与部署指南，均标记为未验证。
+- 本环境 0.4.0 验证（2026-12-28）：后端 `850 passed`（含 ffmpeg 7.0.2 集成，无跳过）、`ruff` / `mypy src`（99 files）通过；前端 `227 tests`、`npm run build`、`npm run lint` 通过；desktop `33 tests`、`lint` 通过；`vidtrans check` 退出码 0；`/options.local_asr_models` 目录化与 `installed` 字段验证。真实模型冒烟（ffmpeg 7.0.2 + sherpa_onnx 2.0.4）：X-ASR-zh-en（136 MB，中文/英文/中英混读，token 时间戳分句）、SenseVoice-Small（压缩 158 MB / 解压 227 MB）、Qwen3-ASR-0.6B（压缩 838 MB / 解压 938 MB，阿拉伯语样例）均返回识别文本；PyInstaller 冻结 sidecar 已确认收集 `sherpa_onnx` 与 native 库；竞态测试覆盖模型租约/下载/删除、跨进程锁、并发下载单次执行、线程锁与安装器状态锁。真实百炼/火山/DeepSeek Key、云语音接口、GPU 推理与 Windows/macOS 实机安装未在本环境执行。
 - 本环境 0.3.0 验证（2026-12-28）：后端 `727 passed`（含 ffmpeg 7.0.2 集成，无跳过）、`ruff` / `mypy src`（98 files）通过；前端 `209 tests`、`npm run build`、`npm run lint` 通过；desktop `33 tests`、`lint`、`build` 通过；`vidtrans check` 退出码 0；`/api/v1/environment/preflight`（认证关闭模式）、`/presets`、`/settings/models`、`/diagnostics/logs` 冒烟通过；真实下载 yt-dlp 2026.12.12 并通过 SHA-256 校验安装。GitHub Actions Release [run](https://github.com/Iksutuy/video-translator/actions/runs/52208349844) 成功：`validate` + Windows/Linux/macOS arm64 构建 + 解包校验 + 校验和 + `publish`；真实百炼/火山/DeepSeek Key、原生 ASR/TTS 云调用、Whisper 模型实际下载、ffmpeg 受管下载、Windows/macOS 实机安装未在本环境执行。
 - 本环境已完成的验证（2026-12-27）：后端 `481 passed`（含静态 ffmpeg 7.0.2 的硬/软字幕与配音轨集成、真实 HTTP fake-provider e2e 与 32 项发布脚本测试；需 `ffmpeg`/`ffprobe` 在 `PATH`，未安装时 3 个媒体集成用例会跳过）、`ruff` / `mypy src`（80 files）通过；前端 `pnpm lint`、`pnpm test --run`（178 tests）、`pnpm build` 通过；desktop `pnpm lint`、`test --run`（32 tests）、`pnpm build` 通过；`vidtrans check` 退出码 0；原生 `vidtrans serve` 与桌面冻结 sidecar 的 `/api/v1/health`、`/api/v1/options`、SPA `/`、`/history` 均经 curl 验证；Electron Linux 解包构建与 AppImage（371 MiB）/ tar.gz（414 MiB）产物构建成功（含 backend、web/dist、ffmpeg/ffprobe、图标与许可文件）；打包 AppImage 在 Xvfb 下启动成功（Electron 窗口进程 + 内置后端健康检查 + SPA 资源与 `/api/v1/options` 加载，无桌面截图）；FFmpeg ffmpeg-static 下载路径在 Linux 实测通过；`scripts/generate_ui_tokens.py --check` 通过。GitHub Actions Release [run](https://github.com/Iksutuy/video-translator/actions/runs/52099437964) 成功：`validate` + Windows/Linux/macOS arm64 构建 + `verify_desktop_bundle` + `SHA256SUMS-*` + Linux Xvfb 冒烟 + `publish`；[v0.2.0 Release](https://github.com/Iksutuy/video-translator/releases/tag/v0.2.0) 已发布（含 exe/zip、dmg/zip、AppImage/tar.gz 与三平台校验和）。
 - 未验证：Windows/macOS 安装包在目标机器上的人工 GUI 验收（CI 已成功构建并运行解包产物 `check`，但未做桌面窗口/安装流程视觉验收）、Docker 镜像构建与 `docker compose up`（无 Docker daemon）、真实桌面视觉验收（Xvfb 烟雾测试不等同于人工视觉检查；无 390/1024/1440 截图）、Developer ID 签名/公证、真实云 Key / Cookie / GPU / NVENC / VideoToolbox / S3 / WebDAV。上述项目需在具备条件的环境补验收。

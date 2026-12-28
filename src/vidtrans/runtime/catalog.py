@@ -1,8 +1,14 @@
-"""Pinned runtime tool and faster-whisper model catalog.
+"""Pinned runtime tool and local ASR model catalog.
 
 All downloads are restricted to the hosts listed here and every asset is
 pinned by version, URL, byte size and SHA-256 digest.  Update this module
 deliberately when rotating tool versions.
+
+ASR models come from two families: pinned faster-whisper snapshots on Hugging
+Face (:data:`WHISPER_MODELS`) and pinned sherpa-onnx ``.tar.bz2`` archives on
+GitHub releases (:data:`SHERPA_MODELS`).  :func:`list_asr_models` exposes both
+in UI order; :func:`get_asr_model` and :func:`model_kind` are the shared lookup
+helpers used by the runtime, providers and API layers.
 """
 
 from __future__ import annotations
@@ -26,6 +32,16 @@ TOOL_DOWNLOAD_HOSTS = frozenset({"github.com", "release-assets.githubusercontent
 MODEL_DOWNLOAD_HOSTS = frozenset(
     {"huggingface.co", "hf.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.huggingface.co"}
 )
+
+# sherpa-onnx ASR archives are GitHub release assets; downloads reuse
+# TOOL_DOWNLOAD_HOSTS for both the initial URL and redirect targets.
+SHERPA_ASR_BASE = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+)
+# Display label for the multilingual faster-whisper family (99 languages).
+WHISPER_LANGUAGES: tuple[str, ...] = ("多语言",)
+# Qwen3-ASR-0.6B supports 30 languages plus 22 Chinese dialects.
+QWEN3_ASR_LANGUAGES: tuple[str, ...] = ("多语言（52 种）",)
 
 TOOL_IDS: tuple[str, ...] = ("yt-dlp", "ffmpeg")
 # Mapping from short build-script platform names to catalog platform keys.
@@ -89,6 +105,10 @@ class WhisperModelSpec:
         revision: Pinned commit SHA for the snapshot.
         size_bytes: Total snapshot download size in bytes.
         lfs_sha256: Expected LFS SHA-256 digests keyed by relative filename.
+        kind: Model family kind (always ``whisper``).
+        languages: Supported language codes (``multilingual`` for Whisper).
+        license: Human-readable license name.
+        notes: UI/description note.
     """
 
     name: str
@@ -97,6 +117,49 @@ class WhisperModelSpec:
     revision: str
     size_bytes: int
     lfs_sha256: Mapping[str, str]
+    kind: str = "whisper"
+    languages: tuple[str, ...] = WHISPER_LANGUAGES
+    license: str = "MIT"
+    notes: str = "OpenAI Whisper 多语言模型（faster-whisper 快照，MIT 许可）。"
+
+
+@dataclass(frozen=True, slots=True)
+class SherpaModelSpec:
+    """Pinned sherpa-onnx ASR archive on GitHub releases.
+
+    Attributes:
+        name: Short model id used in API paths (e.g. ``sensevoice-small``).
+        label: Human-readable display label.
+        kind: Model family: ``sherpa_x_asr``, ``sherpa_sense_voice`` or
+            ``sherpa_qwen3_asr``.
+        version: Archive release date (e.g. ``2025-09-09``) used in the
+            install path ``<data>/models/asr/<name>/<version>``.
+        url: HTTPS download URL on a whitelisted host.
+        archive_name: Release asset filename (``.tar.bz2``).
+        sha256: Expected lowercase SHA-256 hex digest of the archive bytes.
+        size_bytes: Expected archive size in bytes.
+        languages: Supported language codes (short strings).
+        license: Human-readable license name.
+        notes: UI/description note.
+        required_files: Relative file globs (or ``dir/`` directory patterns)
+            that must exist after extraction for the model to be complete.
+    """
+
+    name: str
+    label: str
+    kind: str
+    version: str
+    url: str
+    archive_name: str
+    sha256: str
+    size_bytes: int
+    languages: tuple[str, ...]
+    license: str
+    notes: str
+    required_files: tuple[str, ...]
+
+
+AsrModelSpec = WhisperModelSpec | SherpaModelSpec
 
 
 def platform_key(system: str | None = None, machine: str | None = None) -> str:
@@ -240,7 +303,7 @@ TOOL_CATALOG: dict[str, ToolSpec] = {
 WHISPER_MODELS: dict[str, WhisperModelSpec] = {
     "tiny": WhisperModelSpec(
         name="tiny",
-        label="Tiny",
+        label="tiny（最快，低准确率）",
         repo_id="Systran/faster-whisper-tiny",
         revision="d90ca5fe260221311c53c58e660288d3deb8d356",
         size_bytes=78_207_087,
@@ -250,7 +313,7 @@ WHISPER_MODELS: dict[str, WhisperModelSpec] = {
     ),
     "base": WhisperModelSpec(
         name="base",
-        label="Base",
+        label="base",
         repo_id="Systran/faster-whisper-base",
         revision="ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
         size_bytes=147_886_409,
@@ -260,7 +323,7 @@ WHISPER_MODELS: dict[str, WhisperModelSpec] = {
     ),
     "small": WhisperModelSpec(
         name="small",
-        label="Small",
+        label="small（默认 CPU 推荐）",
         repo_id="Systran/faster-whisper-small",
         revision="536b0662742c02347bc0e980a01041f333bce120",
         size_bytes=486_215_847,
@@ -270,7 +333,7 @@ WHISPER_MODELS: dict[str, WhisperModelSpec] = {
     ),
     "medium": WhisperModelSpec(
         name="medium",
-        label="Medium",
+        label="medium",
         repo_id="Systran/faster-whisper-medium",
         revision="08e178d48790749d25932bbc082711ddcfdfbc4f",
         size_bytes=1_530_575_217,
@@ -280,13 +343,116 @@ WHISPER_MODELS: dict[str, WhisperModelSpec] = {
     ),
     "large-v3": WhisperModelSpec(
         name="large-v3",
-        label="Large v3",
+        label="large-v3",
         repo_id="Systran/faster-whisper-large-v3",
         revision="edaa852ec7e145841d8ffdb056a99866b5f0a478",
         size_bytes=3_090_839_273,
         lfs_sha256={
             "model.bin": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"
         },
+    ),
+    "large-v3-turbo": WhisperModelSpec(
+        name="large-v3-turbo",
+        label="large-v3-turbo（质量高，需更多内存）",
+        repo_id="mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        revision="0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+        size_bytes=1_621_668_947,
+        lfs_sha256={
+            "model.bin": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+        },
+        notes="Whisper large-v3 蒸馏加速版（faster-whisper 快照，MIT 许可）。",
+    ),
+}
+
+
+def _sherpa_model(
+    *,
+    name: str,
+    label: str,
+    kind: str,
+    version: str,
+    archive_name: str,
+    sha256: str,
+    size_bytes: int,
+    languages: tuple[str, ...],
+    license: str,
+    notes: str,
+    required_files: tuple[str, ...],
+) -> SherpaModelSpec:
+    """Build one pinned sherpa-onnx archive catalog entry.
+
+    The download URL is derived from :data:`SHERPA_ASR_BASE` and
+    ``archive_name`` so every entry stays on the whitelisted GitHub host.
+    """
+    return SherpaModelSpec(
+        name=name,
+        label=label,
+        kind=kind,
+        version=version,
+        url=f"{SHERPA_ASR_BASE}{archive_name}",
+        archive_name=archive_name,
+        sha256=sha256,
+        size_bytes=size_bytes,
+        languages=languages,
+        license=license,
+        notes=notes,
+        required_files=required_files,
+    )
+
+
+SHERPA_MODELS: dict[str, SherpaModelSpec] = {
+    "x-asr-zh-en": _sherpa_model(
+        name="x-asr-zh-en",
+        label="X-ASR 中英（带标点）",
+        kind="sherpa_x_asr",
+        version="2026-06-03",
+        archive_name=(
+            "sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03.tar.bz2"
+        ),
+        sha256="5d02c36d7b44e886b7c8f0d8e051f8713acab96c264bb6ef9e718be39a6a2224",
+        size_bytes=136_396_739,
+        languages=("zh", "en"),
+        license="Apache-2.0",
+        notes="中英双语 Zipformer transducer（带标点，int8 量化）。",
+        required_files=(
+            "encoder*.int8.onnx",
+            "decoder*.onnx",
+            "joiner*.int8.onnx",
+            "tokens.txt",
+        ),
+    ),
+    "sensevoice-small": _sherpa_model(
+        name="sensevoice-small",
+        label="SenseVoice Small",
+        kind="sherpa_sense_voice",
+        version="2025-09-09",
+        archive_name=(
+            "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
+        ),
+        sha256="7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63",
+        size_bytes=165_783_878,
+        languages=("zh", "en", "ja", "ko", "yue"),
+        license="FunASR Model License 1.1",
+        notes="中英日韩粤 CTC（int8 量化）。",
+        required_files=("model.int8.onnx", "tokens.txt"),
+    ),
+    "qwen3-asr-0.6b": _sherpa_model(
+        name="qwen3-asr-0.6b",
+        label="Qwen3-ASR 0.6B",
+        kind="sherpa_qwen3_asr",
+        version="2026-03-25",
+        archive_name="sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2",
+        sha256="393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
+        size_bytes=878_702_423,
+        languages=QWEN3_ASR_LANGUAGES,
+        license="Apache-2.0",
+        notes="52 种语言与中文方言（0.6B int8 量化）。",
+        required_files=(
+            "conv_frontend.onnx",
+            "encoder.int8.onnx",
+            "decoder.int8.onnx",
+            "tokenizer/",
+        ),
     ),
 }
 
@@ -347,3 +513,40 @@ def get_whisper_model(name: str) -> WhisperModelSpec | None:
     """Return the pinned Whisper model spec for an exact catalog name."""
 
     return WHISPER_MODELS.get(name)
+
+
+def get_sherpa_model(name: str) -> SherpaModelSpec | None:
+    """Return the pinned sherpa-onnx model spec for an exact catalog name."""
+
+    return SHERPA_MODELS.get(name)
+
+
+def list_asr_models() -> list[AsrModelSpec]:
+    """Return all local ASR models in UI order.
+
+    Whisper models come first (tiny, base, small, medium, large-v3,
+    large-v3-turbo) followed by the sherpa-onnx models (x-asr-zh-en,
+    sensevoice-small, qwen3-asr-0.6b).
+    """
+
+    return [*WHISPER_MODELS.values(), *SHERPA_MODELS.values()]
+
+
+def get_asr_model(name: str) -> AsrModelSpec | None:
+    """Return the local ASR model spec for an exact catalog name, or ``None``."""
+
+    whisper = WHISPER_MODELS.get(name)
+    if whisper is not None:
+        return whisper
+    return SHERPA_MODELS.get(name)
+
+
+def model_kind(name: str) -> str | None:
+    """Return the model family kind for ``name``, or ``None`` when unknown.
+
+    Kinds are ``whisper``, ``sherpa_x_asr``, ``sherpa_sense_voice`` and
+    ``sherpa_qwen3_asr``.
+    """
+
+    spec = get_asr_model(name)
+    return spec.kind if spec is not None else None

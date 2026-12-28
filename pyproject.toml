@@ -1,6 +1,6 @@
 [project]
 name = "vidtrans"
-version = "0.3.0"
+version = "0.4.0"
 description = "Cross-platform one-click video translation pipeline: subtitles, ASR, LLM translation, optional TTS, hard subtitles and upload."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
@@ -26,6 +26,9 @@ dependencies = [
   "uvicorn[standard]>=0.30",
   "webdav4>=0.10",
   "yt-dlp>=2025.1.15",
+  "sherpa-onnx>=2.0.4",
+  "filelock>=3.16",
+  "numpy>=2.0",
 ]
 
 [dependency-groups]

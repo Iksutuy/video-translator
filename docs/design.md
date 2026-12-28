@@ -22,6 +22,7 @@ YouTube / 哔哩哔哩链接
 - **跨平台**：Windows / macOS / Linux 原生运行（Python + 浏览器），Docker Compose 作为可选的服务器 / NAS 部署方式。
 - **云优先**：ASR/VTT 生成、字幕翻译、TTS 默认调用云平台；本地模型是可选加速 / 离线方案。
 - **本地 GPU 可选**：有 NVIDIA CUDA 时可加速 faster-whisper；ffmpeg 在 MVP 中自动选择 NVENC（`h264_nvenc`）或 VideoToolbox（`h264_videotoolbox`），失败则显式回退 `libx264`；QSV / AMF / VAAPI 放入后续路线。没有 GPU 时自动使用云 ASR + CPU 编码。
+- **本地 ASR 多家族**：faster-whisper（Whisper 固定快照，可用 CUDA）与 sherpa-onnx（X-ASR、SenseVoice、Qwen3-ASR，CPU）共用 `vidtrans.runtime.catalog` 目录；`AsrService` 按模型类型选择 provider，任务可在本地模式下用 `asr_model` 覆盖设置默认；`local_asr.cpu_threads` 统一控制推理线程。模型下载/删除/推理通过 `<data>/models/.locks/` 跨进程锁与模型租约协调，推理期间禁止删除/更新；运行环境状态操作使用独立跨进程锁。
 - **TTS 可选**：默认关闭；开启后可生成替换原声或混合原声的配音轨。MVP 不做多角色 / 语音克隆。
 - **前端**：波普风格 + Material 3 配色（完整规范见 [ui-design.md](ui-design.md)）。
 
@@ -154,7 +155,7 @@ YouTube / 哔哩哔哩链接
 - 任务：`queued → running → succeeded | failed | cancelled`；失败后 `retry` 回到 `queued`。
 - 阶段：`pending → running → succeeded | failed | skipped | cancelled`。
 - 重试保留已完成阶段与产物；只重跑失败阶段及后续阶段。
-- worker 在任务开始前启动**独立心跳线程**，整个任务生命周期每 5 秒续租 `heartbeat_at`（不依赖阻塞阶段）；默认失联阈值 180 秒（3 倍心跳间隔），仅在 worker 启动时及定时巡检时重新入队。默认只运行一个 worker（`serve` 线程或独立 worker 二选一）；多 worker 时依靠 SQLite 原子领取，但 MVP 不做并行调度承诺。
+- worker 在任务开始前启动**独立心跳线程**，整个任务生命周期每 5 秒续租 `heartbeat_at`（不依赖阻塞阶段）；默认失联阈值 180 秒（3 倍心跳间隔），仅在 worker 启动时及定时巡检时重新入队。默认只运行一个 worker（`serve` 线程或独立 worker 二选一）；多 worker 时依靠 SQLite 原子领取，但 MVP 不做并行调度承诺。模型与运行环境状态写入另有跨进程文件锁，避免多进程同时下载/删除/切换工具版本。
 - 取消：API 置 `cancel_requested`；worker 在阶段边界、子进程循环、ASR 分段、TTS 请求之间检查；跨平台用 `psutil` 终止进程树。
 
 ## 6. 关键实现细节

@@ -19,13 +19,15 @@ import stat
 import tempfile
 import threading
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlsplit
 
 import httpx
+from filelock import FileLock, Timeout
 
 from vidtrans.domain.errors import DownloadError, NotFoundError, ValidationError
 from vidtrans.runtime import catalog, resolver
@@ -39,6 +41,8 @@ _TOOL_IDS = frozenset(catalog.TOOL_IDS)
 _VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DEFAULT_TIMEOUT = httpx.Timeout(connect=15.0, read=300.0, write=30.0, pool=15.0)
+_STATE_LOCK_TIMEOUT_S = 120.0
+STATE_BUSY_MESSAGE = "运行环境状态正在被其他操作占用，请稍后重试"
 
 _locks: dict[str, threading.RLock] = {}
 _locks_guard = threading.Lock()
@@ -54,6 +58,45 @@ def _state_lock(data_path: Path) -> threading.RLock:
             lock = threading.RLock()
             _locks[key] = lock
         return lock
+
+
+def state_lock_path(settings: Settings) -> Path:
+    """Return the cross-process lock file guarding runtime state mutations."""
+
+    return runtimes_root(settings) / ".state.lock"
+
+
+@contextmanager
+def _state_guard(settings: Settings) -> Iterator[None]:
+    """Serialize runtime state mutations across threads and processes.
+
+    The in-process ``RLock`` is acquired first and the cross-process
+    :class:`filelock.FileLock` at ``<data>/runtimes/.state.lock`` second (the
+    fixed order prevents deadlocks between the two layers); both are released
+    on exit and on exceptions.  Waiting for the cross-process lock is bounded
+    by :data:`_STATE_LOCK_TIMEOUT_S`: on timeout a clear
+    :class:`ValidationError` (:data:`STATE_BUSY_MESSAGE`) is raised instead of
+    blocking indefinitely.
+
+    The lock covers the whole operation, including tool download/validation,
+    so concurrent workers cannot install or mutate the same runtime state; the
+    tradeoff is that a long download can make a second worker wait up to the
+    timeout before receiving the busy error.
+    """
+
+    data_path = Path(settings.data_path)
+    with _state_lock(data_path):
+        lock_path = state_lock_path(settings)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock = FileLock(str(lock_path))
+        try:
+            lock.acquire(timeout=_STATE_LOCK_TIMEOUT_S)
+        except Timeout as exc:
+            raise ValidationError(STATE_BUSY_MESSAGE) from exc
+        try:
+            yield
+        finally:
+            lock.release()
 
 
 def validate_tool(tool: str) -> str:
@@ -403,7 +446,7 @@ def install_tool(
     expected = _expected_binaries(assets, platform)
     final_dir = tool_install_dir(settings, tool, release.version)
 
-    with _state_lock(Path(settings.data_path)):
+    with _state_guard(settings):
         if _is_installed(final_dir, expected):
             state = load_state(Path(settings.data_path))
             before = state.tools.get(tool)
@@ -447,7 +490,7 @@ def activate_tool(settings: Settings, tool: str, version: str) -> str:
     validate_tool(tool)
     _validate_version_syntax(version)
     data_path = Path(settings.data_path)
-    with _state_lock(data_path):
+    with _state_guard(settings):
         state = load_state(data_path)
         tool_state = state.for_tool(tool)
         install_dir = tool_install_dir(settings, tool, version)
@@ -473,7 +516,7 @@ def rollback_tool(settings: Settings, tool: str) -> str:
 
     validate_tool(tool)
     data_path = Path(settings.data_path)
-    with _state_lock(data_path):
+    with _state_guard(settings):
         state = load_state(data_path)
         tool_state = state.for_tool(tool)
         previous = tool_state.previous
@@ -499,7 +542,7 @@ def delete_tool_version(settings: Settings, tool: str, version: str) -> None:
     validate_tool(tool)
     _validate_version_syntax(version)
     data_path = Path(settings.data_path)
-    with _state_lock(data_path):
+    with _state_guard(settings):
         state = load_state(data_path)
         tool_state = state.for_tool(tool)
         if version not in tool_state.installed:

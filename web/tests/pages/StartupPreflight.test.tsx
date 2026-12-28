@@ -50,6 +50,16 @@ describe("Startup preflight gate", () => {
           path: "",
           source: "missing",
         },
+        {
+          name: "cpu",
+          label: "CPU",
+          ok: false,
+          required: false,
+          value: { logical_cores: 4, recommended_threads: 8 },
+          detail: "",
+          path: null,
+          source: "system",
+        },
       ],
     });
     let preflightCalls = 0;
@@ -75,6 +85,8 @@ describe("Startup preflight gate", () => {
     expect(screen.getByText(/未找到 ffmpeg 可执行文件/)).toBeInTheDocument();
     expect(screen.getByText(/可选检查未通过/)).toBeInTheDocument();
     expect(screen.getByText(/CUDA（本地 GPU ASR）/)).toBeInTheDocument();
+    expect(screen.getByText(/CPU 逻辑核心：4 · 推荐线程：8/)).toBeInTheDocument();
+    expect(screen.queryByText(/\[object Object\]/)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: HOME_HEADING })).not.toBeInTheDocument();
     expect(preflightCalls).toBe(1);
 
@@ -150,5 +162,35 @@ describe("Startup preflight gate", () => {
     expect(screen.queryByRole("heading", { name: "运行环境检查未通过" })).not.toBeInTheDocument();
     expect(screen.getByText(/可选环境检查未通过/)).toBeInTheDocument();
     expect(screen.getByText(/CUDA（本地 GPU ASR）/)).toBeInTheDocument();
+  });
+
+  it("does not block startup when only the optional CPU check fails", async () => {
+    const cpuFailed = makeEnvironment({
+      checks: makeEnvironment().checks.map((check) =>
+        check.name === "cpu"
+          ? {
+              ...check,
+              ok: false,
+              value: { logical_cores: 4, recommended_threads: 8 },
+              detail: "",
+              path: null,
+              source: "system",
+            }
+          : check,
+      ),
+    });
+    stubFetch(
+      withBootstrap(makeOptions(), (url, init) => {
+        const { path, method } = requestInfo(url, init);
+        if (path === "/api/v1/environment/preflight" && method === "GET") {
+          return mockJson(cpuFailed);
+        }
+        return undefined;
+      }),
+    );
+    renderAppWithLocation("/");
+    expect(await screen.findByRole("heading", { name: HOME_HEADING })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "运行环境检查未通过" })).not.toBeInTheDocument();
+    expect(screen.getByText(/可选环境检查未通过：CPU/)).toBeInTheDocument();
   });
 });

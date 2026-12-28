@@ -15,9 +15,34 @@ export const PRESET_PROVIDER_KEYS = ["llm", "asr_cloud", "tts_cloud"] as const;
 /** Capability key type for preset-capable providers. */
 export type PresetProviderKey = (typeof PRESET_PROVIDER_KEYS)[number];
 
+/** Default local ASR inference thread count (`0` = automatic), matching the backend default. */
+export const DEFAULT_CPU_THREADS = 0;
+
+/** Inclusive lower bound enforced by the backend for `local_asr.cpu_threads`. */
+export const CPU_THREADS_MIN = 0;
+
+/** Inclusive upper bound enforced by the backend for `local_asr.cpu_threads`. */
+export const CPU_THREADS_MAX = 64;
+
 /**
- * Deep-copy provider settings and fill the `provider_id` / `workspace_id`
- * fields absent from configurations saved before presets existed.
+ * Normalise a stored local ASR inference thread count.
+ *
+ * Missing or non-finite values fall back to the backend default (`0` = auto);
+ * numeric values are rounded to an integer and clamped to the accepted range.
+ *
+ * @param value Raw `local_asr.cpu_threads` value from `/api/v1/settings`.
+ * @returns Integer thread count within `[CPU_THREADS_MIN, CPU_THREADS_MAX]`.
+ */
+export function normalizeCpuThreads(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_CPU_THREADS;
+  }
+  return Math.min(CPU_THREADS_MAX, Math.max(CPU_THREADS_MIN, Math.round(value)));
+}
+
+/**
+ * Deep-copy provider settings and fill fields absent from older configurations:
+ * preset `provider_id` / `workspace_id` and `local_asr.cpu_threads`.
  *
  * @param providers Provider section from `GET /api/v1/settings`.
  * @returns Independent copy safe to mutate as a draft.
@@ -29,6 +54,7 @@ export function normalizeProviderSettings(providers: ProviderSettings): Provider
     section.provider_id = section.provider_id || DEFAULT_PROVIDER_ID;
     section.workspace_id = section.workspace_id ?? "";
   }
+  clone.local_asr.cpu_threads = normalizeCpuThreads(clone.local_asr.cpu_threads);
   return clone;
 }
 

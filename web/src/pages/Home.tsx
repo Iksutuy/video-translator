@@ -22,6 +22,7 @@ import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { Chip } from "../components/ui/Chip";
 import { useToast } from "../components/ui/Toast";
+import { isLocalModelSelectionActive } from "../lib/asrModels";
 import { formatDuration, languageLabel, platformLabel } from "../lib/format";
 
 /** Maximum number of caption language chips shown per kind before truncation. */
@@ -145,6 +146,9 @@ export function Home(): React.JSX.Element {
     try {
       const payload: TaskOptions = {
         ...taskOptions,
+        // Only send a task-level local model when the local-model selection is
+        // active; otherwise a stale/catalog id would become a cloud ASR override.
+        asr_model: isLocalModelSelectionActive(options, taskOptions) ? taskOptions.asr_model : null,
         dubbing_mode: options.tts.available ? taskOptions.dubbing_mode : "off",
         tts_voice: options.tts.available && taskOptions.dubbing_mode !== "off" ? taskOptions.tts_voice : null,
       };

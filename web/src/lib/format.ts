@@ -1,4 +1,4 @@
-import type { LanguageOption } from "../api/types";
+import type { EnvironmentCheckValue, LanguageOption } from "../api/types";
 
 /** Placeholder shown when a value is missing. */
 export const EMPTY_VALUE = "—";
@@ -45,6 +45,110 @@ export function formatBytes(bytes: number | null | undefined): string {
     unitIndex += 1;
   }
   return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unitIndex]}`;
+}
+
+/**
+ * Format one unknown check-value entry for the generic fallback.
+ *
+ * @param raw Unknown value from a structured check payload.
+ * @returns Display string; nested objects are JSON-encoded so they never render as `[object Object]`.
+ */
+function formatUnknownCheckValue(raw: unknown): string {
+  if (raw === null || raw === undefined) {
+    return "";
+  }
+  if (typeof raw === "string") {
+    return raw;
+  }
+  if (typeof raw === "number" || typeof raw === "boolean") {
+    return String(raw);
+  }
+  if (typeof raw === "object") {
+    try {
+      return JSON.stringify(raw) ?? "";
+    } catch {
+      return "";
+    }
+  }
+  return String(raw);
+}
+
+/**
+ * Format an environment check `value` for display. Known structured values
+ * (CPU, disk, memory, CJK font) are rendered as labelled text with byte sizes
+ * from {@link formatBytes}; unknown objects fall back to `key：value` pairs so
+ * React never prints `[object Object]`.
+ *
+ * @param value Scalar or structured check value.
+ * @returns Display text, or an empty string when the value is absent or has no displayable fields.
+ */
+export function formatCheckValue(value: EnvironmentCheckValue): string {
+  if (value === null || value === undefined) {
+    return "";
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (typeof value === "object") {
+    const record = value as unknown as Record<string, unknown>;
+    const logicalCores = record.logical_cores;
+    const recommendedThreads = record.recommended_threads;
+    if (typeof logicalCores === "number" && typeof recommendedThreads === "number") {
+      return `CPU 逻辑核心：${logicalCores} · 推荐线程：${recommendedThreads}`;
+    }
+    const totalBytes = record.total_bytes;
+    const freeBytes = record.free_bytes;
+    if (typeof freeBytes === "number" && typeof totalBytes === "number") {
+      const parts = [`可用 ${formatBytes(freeBytes)} / 总计 ${formatBytes(totalBytes)}`];
+      if (typeof record.path === "string" && record.path.trim() !== "") {
+        parts.push(`路径：${record.path}`);
+      }
+      if (typeof record.required_bytes === "number") {
+        parts.push(`需要 ${formatBytes(record.required_bytes)}`);
+      }
+      return parts.join(" · ");
+    }
+    const availableBytes = record.available_bytes;
+    if (typeof availableBytes === "number" && typeof totalBytes === "number") {
+      const parts = [`可用 ${formatBytes(availableBytes)} / 总计 ${formatBytes(totalBytes)}`];
+      if (typeof record.required_bytes === "number") {
+        parts.push(`需要 ${formatBytes(record.required_bytes)}`);
+      }
+      return parts.join(" · ");
+    }
+    if ("configured" in record && "found" in record) {
+      const parts: string[] = [];
+      const configured = record.configured;
+      if (typeof configured === "string" && configured.trim() !== "") {
+        parts.push(`配置字体：${configured}`);
+      } else if (typeof configured === "boolean") {
+        parts.push(`已配置：${configured ? "是" : "否"}`);
+      }
+      const found = record.found;
+      if (typeof found === "string" && found.trim() !== "") {
+        parts.push(`已找到：${found}`);
+      } else if (found === true) {
+        parts.push("已找到：是");
+      } else if (found === false || found === null) {
+        parts.push("已找到：否");
+      }
+      if (typeof record.path === "string" && record.path.trim() !== "") {
+        parts.push(`路径：${record.path}`);
+      }
+      if (record.fallback === true) {
+        parts.push("使用回退字体");
+      }
+      return parts.join(" · ");
+    }
+    return Object.entries(record)
+      .filter(([, entry]) => entry !== null && entry !== undefined && entry !== "")
+      .map(([key, entry]) => `${key}：${formatUnknownCheckValue(entry)}`)
+      .join(" · ");
+  }
+  return "";
 }
 
 /**

@@ -129,6 +129,7 @@ def test_collect_checks_reports_all_checks_and_passes(tmp_path: Path) -> None:
         "disk",
         "memory",
         "font",
+        "cpu",
         "cuda",
         "nvenc",
         "videotoolbox",
@@ -148,9 +149,16 @@ def test_collect_checks_reports_all_checks_and_passes(tmp_path: Path) -> None:
         assert checks[name]["required"] is True, name
     assert checks["font"]["value"]["found"] == "Noto Sans CJK SC"
     assert checks["font"]["value"]["fallback"] is False
-    for name in ("cuda", "nvenc", "videotoolbox"):
+    for name in ("cpu", "cuda", "nvenc", "videotoolbox"):
         assert checks[name]["required"] is False, name
         assert checks[name]["ok"] is True, name
+    assert checks["cpu"]["label"] == "CPU"
+    assert checks["cpu"]["source"] == "system"
+    assert checks["cpu"]["path"] is None
+    assert checks["cpu"]["detail"] == ""
+    assert set(checks["cpu"]["value"]) == {"logical_cores", "recommended_threads"}
+    assert checks["cpu"]["value"]["logical_cores"] >= 1
+    assert checks["cpu"]["value"]["recommended_threads"] >= 1
     assert checks["ffmpeg"]["value"] == "6.1.1"
     assert checks["ffmpeg"]["path"] == FFMPEG
     assert checks["ffmpeg"]["source"] == "env"
@@ -621,3 +629,28 @@ def test_collect_checks_fails_when_resolved_ytdlp_fails(
     assert "yt-dlp exploded" in checks["yt_dlp"]["detail"]
     assert "yt_dlp" in report["required_failures"]
     assert [str(broken_ytdlp), "--version"] in runner.calls
+
+
+def test_cpu_check_reports_logical_cores_and_is_optional(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(cli.os, "cpu_count", lambda: 8)
+    report = collect_checks(settings, **_check_kwargs(tmp_path, FakeRunner()))
+
+    checks = _by_name(report)
+    assert checks["cpu"] == {
+        "name": "cpu",
+        "label": "CPU",
+        "ok": True,
+        "required": False,
+        "value": {"logical_cores": 8, "recommended_threads": 7},
+        "detail": "",
+        "path": None,
+        "source": "system",
+    }
+    assert "cpu" not in report["required_failures"]
+
+    monkeypatch.setattr(cli.os, "cpu_count", lambda: None)
+    checks = _by_name(collect_checks(settings, **_check_kwargs(tmp_path, FakeRunner())))
+    assert checks["cpu"]["value"] == {"logical_cores": 1, "recommended_threads": 1}

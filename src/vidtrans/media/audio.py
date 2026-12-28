@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from vidtrans.domain.errors import AsrError, TaskCancelled
 from vidtrans.infra.process import ProcessRunner
+
+_CHUNK_FILE_PATTERN = "chunk_%05d.mp3"
+_CHUNK_FILE_RE = re.compile(r"^chunk_(\d+)\.mp3$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +93,7 @@ def chunk_audio(
     if chunk_seconds <= 0:
         raise ValueError("chunk_seconds must be positive")
     output_dir.mkdir(parents=True, exist_ok=True)
-    pattern = output_dir / "chunk_%03d.mp3"
+    pattern = output_dir / _CHUNK_FILE_PATTERN
     args = [
         ffmpeg_path,
         "-y",
@@ -107,7 +111,16 @@ def chunk_audio(
         str(pattern),
     ]
     _run_ffmpeg(args, runner=runner or ProcessRunner(), is_cancelled=is_cancelled)
-    files = sorted(output_dir.glob("chunk_*.mp3"))
-    if not files:
+    matched: list[tuple[int, Path]] = []
+    for path in output_dir.glob("chunk_*.mp3"):
+        match = _CHUNK_FILE_RE.match(path.name)
+        if match is None or not path.is_file():
+            continue
+        matched.append((int(match.group(1)), path))
+    if not matched:
         raise AsrError("音频切片失败：没有生成分片")
-    return [AudioChunk(path=path, offset_ms=index * chunk_seconds * 1000) for index, path in enumerate(files)]
+    matched.sort(key=lambda item: (item[0], item[1].name))
+    return [
+        AudioChunk(path=path, offset_ms=index * chunk_seconds * 1000)
+        for index, path in matched
+    ]

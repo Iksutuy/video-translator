@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TaskOptions } from "../../src/api/types";
 import {
+  DEFAULT_TASK_OPTIONS,
   installMockEventSource,
   makeOptions,
   makeParse,
@@ -75,6 +76,8 @@ describe("Home page", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: /目标语言/ }), "en");
     await user.selectOptions(screen.getByRole("combobox", { name: "配音模式" }), "replace");
     await user.selectOptions(screen.getByRole("combobox", { name: "配音音色" }), "nova");
+    await user.selectOptions(screen.getByRole("combobox", { name: "ASR 方式" }), "local_cpu");
+    await user.selectOptions(screen.getByRole("combobox", { name: "本地 ASR 模型" }), "sensevoice-small");
     await user.click(screen.getByRole("button", { name: /高级选项/ }));
     await user.type(screen.getByLabelText("翻译模型"), "custom-model");
 
@@ -91,6 +94,8 @@ describe("Home page", () => {
     expect(body.options.tts_voice).toBe("nova");
     expect(body.options.translation_model).toBe("custom-model");
     expect(body.options.subtitle_mode).toBe("hard");
+    expect(body.options.asr_provider).toBe("local_cpu");
+    expect(body.options.asr_model).toBe("sensevoice-small");
 
     // Navigation goes to the client-side task detail route.
     await waitFor(
@@ -100,6 +105,92 @@ describe("Home page", () => {
     await waitFor(() => expect(screen.getByText("阶段进度")).toBeInTheDocument(), {
       timeout: 5000,
     });
+  });
+
+  it("creates a cloud task with asr_model cleared after switching away from a local model", async () => {
+    const options = makeOptions();
+    const parsed = makeParse();
+    const created = makeTask({ id: "task-10", status: "queued", current_stage: null, progress: 0, stages: [] });
+    installMockEventSource();
+    const fetchMock = stubFetch(
+      withBootstrap(options, (url, init) => {
+        const { path, method } = requestInfo(url, init);
+        if (path === "/api/v1/parse" && method === "POST") {
+          return mockJson(parsed);
+        }
+        if (path === "/api/v1/tasks" && method === "POST") {
+          return mockJson(created, 201);
+        }
+        if (path === "/api/v1/tasks/task-10" && method === "GET") {
+          return mockJson(created);
+        }
+        return undefined;
+      }),
+    );
+    const { user } = renderApp("/");
+    expect(await screen.findByRole("heading", { name: "粘贴链接，把视频译成你的语言" })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("视频链接"), URL);
+    await user.click(screen.getByRole("button", { name: /解析链接/ }));
+    expect(await screen.findByTestId("parse-result")).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "ASR 方式" }), "local_cpu");
+    await user.selectOptions(screen.getByRole("combobox", { name: "本地 ASR 模型" }), "sensevoice-small");
+    await user.selectOptions(screen.getByRole("combobox", { name: "字幕来源" }), "asr");
+    await user.selectOptions(screen.getByRole("combobox", { name: "ASR 方式" }), "cloud");
+    expect(screen.queryByRole("combobox", { name: "本地 ASR 模型" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /开始翻译/ }));
+    await waitFor(() => {
+      expect(findRequest(fetchMock, "/api/v1/tasks", "POST")).toBeDefined();
+    });
+    const createCall = findRequest(fetchMock, "/api/v1/tasks", "POST")!;
+    const body = requestInfo(createCall[0], createCall[1]).body as { options: TaskOptions };
+    expect(body.options.asr_provider).toBe("cloud");
+    expect(body.options.asr_model).toBeNull();
+    expect(body.options.subtitle_source).toBe("asr");
+  });
+
+  it("sanitizes a stale non-catalog asr_model to null when auto ASR can use cloud", async () => {
+    const options = makeOptions();
+    const parsed = makeParse({
+      recommended_options: {
+        ...DEFAULT_TASK_OPTIONS,
+        asr_provider: "auto",
+        asr_model: "legacy-local-model",
+      },
+    });
+    const created = makeTask({ id: "task-11", status: "queued", current_stage: null, progress: 0, stages: [] });
+    installMockEventSource();
+    const fetchMock = stubFetch(
+      withBootstrap(options, (url, init) => {
+        const { path, method } = requestInfo(url, init);
+        if (path === "/api/v1/parse" && method === "POST") {
+          return mockJson(parsed);
+        }
+        if (path === "/api/v1/tasks" && method === "POST") {
+          return mockJson(created, 201);
+        }
+        if (path === "/api/v1/tasks/task-11" && method === "GET") {
+          return mockJson(created);
+        }
+        return undefined;
+      }),
+    );
+    const { user } = renderApp("/");
+    expect(await screen.findByRole("heading", { name: "粘贴链接，把视频译成你的语言" })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("视频链接"), URL);
+    await user.click(screen.getByRole("button", { name: /解析链接/ }));
+    expect(await screen.findByTestId("parse-result")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "本地 ASR 模型" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /开始翻译/ }));
+    await waitFor(() => {
+      expect(findRequest(fetchMock, "/api/v1/tasks", "POST")).toBeDefined();
+    });
+    const createCall = findRequest(fetchMock, "/api/v1/tasks", "POST")!;
+    const body = requestInfo(createCall[0], createCall[1]).body as { options: TaskOptions };
+    expect(body.options.asr_provider).toBe("auto");
+    expect(body.options.asr_model).toBeNull();
   });
 
   it("shows an actionable error when parsing fails and hides the option/start sections", async () => {

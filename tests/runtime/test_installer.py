@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 import pytest
+from filelock import FileLock
 
 from vidtrans.config import Settings
 from vidtrans.domain.errors import DownloadError, NotFoundError, ValidationError
@@ -458,3 +459,51 @@ def test_activate_rollback_delete_lifecycle(
         installer.delete_tool_version(settings, "yt-dlp", "../../x")
     with pytest.raises(NotFoundError):
         installer.activate_tool(settings, "ffmpeg", "b6.1.1")
+
+
+def test_state_lock_file_blocks_other_operations_and_is_created(settings: Settings) -> None:
+    lock_path = installer.state_lock_path(settings)
+    assert lock_path == settings.data_path / "runtimes" / ".state.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    outer = FileLock(str(lock_path))
+    outer.acquire(timeout=0)
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            installer.activate_tool(settings, "yt-dlp", "1.0.0")
+        except BaseException as exc:  # noqa: BLE001 - surfaced in assertions
+            errors.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    try:
+        time.sleep(0.2)
+        assert thread.is_alive()
+    finally:
+        outer.release()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert len(errors) == 1
+    assert isinstance(errors[0], NotFoundError)
+    assert lock_path.exists()
+
+
+def test_state_lock_times_out_with_clear_validation_error(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock_path = installer.state_lock_path(settings)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    outer = FileLock(str(lock_path))
+    outer.acquire(timeout=0)
+    monkeypatch.setattr(installer, "_STATE_LOCK_TIMEOUT_S", 0.05)
+    try:
+        started = time.monotonic()
+        with pytest.raises(ValidationError, match="运行环境状态正在被其他操作占用，请稍后重试"):
+            installer.activate_tool(settings, "yt-dlp", "1.0.0")
+        assert time.monotonic() - started < 2.0
+    finally:
+        outer.release()
+
+    with pytest.raises(NotFoundError):
+        installer.activate_tool(settings, "yt-dlp", "1.0.0")

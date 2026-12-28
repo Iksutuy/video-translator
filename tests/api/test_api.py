@@ -47,6 +47,24 @@ def test_health_and_options(settings: Settings) -> None:
         assert key in data
     assert data["defaults"]["target_language"] == "zh-CN"
     assert any(item["value"] == "local_cpu" for item in data["asr_providers"])
+    models = data["local_asr_models"]
+    assert [item["id"] for item in models] == [
+        "tiny",
+        "base",
+        "small",
+        "medium",
+        "large-v3",
+        "large-v3-turbo",
+        "x-asr-zh-en",
+        "sensevoice-small",
+        "qwen3-asr-0.6b",
+    ]
+    assert all(item["installed"] is False for item in models)
+    by_id = {item["id"]: item for item in models}
+    assert by_id["small"]["kind"] == "whisper"
+    assert by_id["x-asr-zh-en"]["kind"] == "sherpa_x_asr"
+    assert by_id["x-asr-zh-en"]["languages"] == ["zh", "en"]
+    assert by_id["qwen3-asr-0.6b"]["languages"] == ["多语言（52 种）"]
 
 
 def test_parse_and_task_lifecycle(settings: Settings) -> None:

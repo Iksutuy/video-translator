@@ -75,21 +75,29 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 
 配音默认关闭；只有把任务的「配音模式」设为替换或混合时才会调用 TTS。未配置 TTS 时开启配音会得到明确报错。
 
-### 3.4 本地 ASR（faster-whisper）
+### 3.4 本地 ASR（faster-whisper / sherpa-onnx）
 
 | 字段 | 说明 |
 | --- | --- |
-| `device` | `auto`（有 CUDA 用 GPU，否则 CPU）、`cpu`、`cuda` |
-| `model` | 模型名（默认 `small`；任务里可用 `asr_model` 覆盖） |
-| `compute_type` | `auto` 或显式精度（如 `int8`、`float16`） |
+| `device` | `auto`（有 CUDA 用 GPU，否则 CPU）、`cpu`、`cuda`；仅对 faster-whisper 生效，sherpa-onnx 模型固定 CPU |
+| `model` | 模型 id（默认 `small`；任务里可用 `asr_model` 覆盖） |
+| `compute_type` | `auto` 或显式精度（如 `int8`、`float16`）；仅对 faster-whisper 生效 |
+| `cpu_threads` | 推理线程数：`0` = 自动，范围 `0–64`；同时用于 faster-whisper `cpu_threads` 与 sherpa-onnx `num_threads` |
 
-首次使用会下载模型到 `data/models/`（或对应数据卷），耗时与磁盘占用取决于模型大小；也可先在「设置 → 运行环境」中下载固定版本模型（tiny/base/small/medium/large-v3），安装完成后离线加载。内存不足或下载失败会给出错误，不会静默切换到其他 provider（`auto` 解析顺序除外）。本地 ASR 适合没有云 Key 或隐私敏感场景；GPU 能明显加速。
+可用模型：
+
+- faster-whisper（faster-whisper 快照，MIT）：`tiny`、`base`、`small`、`medium`、`large-v3`、`large-v3-turbo`。精确词/句级时间戳；`device=cuda` 时可使用 NVIDIA GPU。
+- **X-ASR-zh-en**（`x-asr-zh-en`，Apache-2.0）：中英双语带标点 Zipformer transducer，约 130 MB；使用 token 时间戳生成字幕时间轴，CPU 推理。
+- **SenseVoice-Small**（`sensevoice-small`，FunASR Model License v1.1）：中/英/日/韩/粤，压缩包约 158 MB，解压约 227 MB；VTT 时间轴按 20 秒分片近似生成并给出警告。
+- **Qwen3-ASR-0.6B**（`qwen3-asr-0.6b`，Apache-2.0）：约 52 种语言与中文方言，压缩包约 838 MB，解压约 938 MB；VTT 时间轴按 20 秒分片近似生成并给出警告。
+
+请先在「设置 → 运行环境」下载所需模型（也可在设置页选择默认模型后，由任务在模型已安装时直接使用）。下载固定 URL、大小与 SHA-256，安全解压 tar.bz2 后原子安装到 `data/models/`；未安装的 sherpa 模型不会自动从第三方下载。内存不足、模型缺失或下载失败会给出错误，不会静默切换到其他 provider（`auto` 解析顺序除外）。任务页「高级选项」仅在 ASR 方式为本地 CPU / 本地 GPU 时显示「本地 ASR 模型」覆盖下拉；切换到云 ASR 或自动时自动清空本地模型覆盖。本地 ASR 适合没有云 Key 或隐私敏感场景；Whisper 在 GPU 上能明显加速。
 
 ### 3.5 运行环境与依赖
 
-- 应用启动时会自动做环境预检：yt-dlp、ffmpeg、ffprobe、libass、libx264、字体、数据目录、磁盘与内存为必需项；CUDA/硬件编码为可选项。必需项缺失时显示门禁，点击「前往设置」进入「运行环境」。
+- 应用启动时会自动做环境预检：yt-dlp、ffmpeg、ffprobe、libass、libx264、字体、数据目录、磁盘与内存为必需项；CUDA/硬件编码/CPU 逻辑核心与推荐线程数为可选项（CPU 信息不阻断启动）。必需项缺失时显示门禁，点击「前往设置」进入「运行环境」。
 - 「运行环境」页列出检测结果与来源（内置 / 受管 / PATH / 开发模式）；可安装受管 yt-dlp（固定 2026.12.12）与 ffmpeg/ffprobe（b6.1.1 双件套），并执行启用、回滚、删除。安装不会自动启用；当前激活版本不可删除。
-- 本地 ASR 模型列表显示是否已安装、大小与版本；可下载或删除。下载需要访问 GitHub / Hugging Face，并占用额外磁盘空间。
+- 本地 ASR 模型列表显示是否已安装、大小、版本、类型、语言与许可；可下载或删除。下载需要访问 GitHub / Hugging Face，并占用额外磁盘空间（Qwen3-ASR 解压后约 938 MB）。推理（模型租约）期间禁止删除/更新该模型；下载/更新期间任务无法加载该模型，等待结束后重试。
 - 下载使用固定 SHA-256 校验与白名单主机；校验失败不会启用。桌面版内置 ffmpeg/ffprobe 仍可离线使用，受管版本会覆盖内置版本。
 
 ### 3.6 日志与诊断
@@ -134,7 +142,7 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 | 目标语言 `target_language` | 默认 `zh-CN` | 支持简体中文、繁体中文、英语、日语、韩语、法语、德语、西班牙语、俄语、葡萄牙语、意大利语、阿拉伯语、土耳其语、印地语、越南语、泰语、印尼语、马来语、荷兰语、波兰语、瑞典语、乌克兰语、捷克语、匈牙利语、罗马尼亚语、希腊语、希伯来语、波斯语 |
 | 字幕来源 `subtitle_source` | `auto`（默认）/ `captions` / `asr` | `auto`：平台人工字幕 → 平台自动字幕 → ASR；`captions`：只用平台字幕，没有则失败；`asr`：强制语音识别 |
 | ASR 方式 `asr_provider` | `auto`（默认）/ `cloud` / `local_gpu` / `local_cpu` | `auto`：云 ASR 已配置则用云，否则有 CUDA 用 `local_gpu`，否则 `local_cpu`。显式选 `local_gpu` 但无 CUDA 会报错，不会静默改道 |
-| ASR 模型 `asr_model` | 默认用环境模型 | 覆盖本地 ASR 模型（如 `small`、`medium`、`large-v3`） |
+| ASR 模型 `asr_model` | 默认用设置中的本地模型 | 覆盖本地 ASR 模型（如 `small`、`x-asr-zh-en`、`sensevoice-small`、`qwen3-asr-0.6b`）；仅在本地 ASR 模式生效，切换云 ASR/自动时由界面清空 |
 | 翻译模型 `translation_model` | 默认用设置中的模型 | 覆盖 LLM 模型名 |
 | 术语表 `glossary` | 空 | 每行或逗号分隔的术语 / 译法，随翻译请求发送，帮助专有名词一致 |
 | 字幕模式 `subtitle_mode` | `hard`（默认）/ `soft` | 硬字幕烧录进画面；软字幕封装为可选字幕轨，速度快、可关闭 |
