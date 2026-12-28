@@ -1,0 +1,325 @@
+"""Runtime tool resolution precedence and execution validation tests."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vidtrans.config import Settings
+from vidtrans.runtime import resolver
+from vidtrans.runtime.state import InstalledVersion, RuntimeState, save_state
+
+ASS_FILTERS = """Filters:
+ ... ass               V->V       Render ASS subtitles onto input video using the libass library.
+"""
+ENCODERS = """Encoders:
+ V..... libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10
+"""
+
+
+class FakeRunner:
+    """Answer version/filter/encoder probes deterministically."""
+
+    def __init__(
+        self,
+        *,
+        version: str = "6.1.1",
+        ytdlp_version: str = "2026.12.12",
+        filters: str = ASS_FILTERS,
+        encoders: str = ENCODERS,
+        code: int = 0,
+        stderr: str = "",
+        missing: bool = False,
+    ) -> None:
+        self.version = version
+        self.ytdlp_version = ytdlp_version
+        self.filters = filters
+        self.encoders = encoders
+        self.code = code
+        self.stderr = stderr
+        self.missing = missing
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(args))
+        if self.missing:
+            raise FileNotFoundError(args[0])
+        if self.code != 0:
+            return subprocess.CompletedProcess(args, self.code, "", self.stderr or "boom")
+        if args[1:] == ["--version"]:
+            return subprocess.CompletedProcess(args, 0, f"{self.ytdlp_version}\n", "")
+        if args[1:] == ["-version"]:
+            return subprocess.CompletedProcess(
+                args, 0, f"{Path(args[0]).name} version {self.version}\n", ""
+            )
+        if args[1:] == ["-hide_banner", "-filters"]:
+            return subprocess.CompletedProcess(args, 0, self.filters, "")
+        if args[1:] == ["-hide_banner", "-encoders"]:
+            return subprocess.CompletedProcess(args, 0, self.encoders, "")
+        return subprocess.CompletedProcess(args, 1, "", "unexpected arguments")
+
+
+@pytest.fixture()
+def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Clear tool-related environment variables and disable PATH lookup."""
+
+    for name in (
+        "VIDTRANS_YTDLP",
+        "VIDTRANS_FFMPEG",
+        "VIDTRANS_FFMPEG_BIN",
+        "VIDTRANS_FFPROBE",
+        "VIDTRANS_FFPROBE_BIN",
+        "VIDTRANS_BUNDLED_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(resolver.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(resolver, "_repo_root", lambda: tmp_path / "repo")
+    return tmp_path
+
+
+def _settings(tmp_path: Path, **overrides: Any) -> Settings:
+    return Settings(data_dir=tmp_path / "data", secret_key="test", **overrides)
+
+
+def _touch(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"binary")
+    return path
+
+
+def _activate(data_dir: Path, tool: str, version: str) -> None:
+    state = RuntimeState()
+    tool_state = state.for_tool(tool)
+    tool_state.active = version
+    tool_state.installed[version] = InstalledVersion(version, "2026-12-28T00:00:00+00:00", 6)
+    save_state(data_dir, state)
+
+
+def test_ffmpeg_precedence_env_then_managed_then_bundled_then_path(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(isolated, ffmpeg_bin="/config/ffmpeg")
+    managed = _touch(settings.data_path / "runtimes" / "ffmpeg" / "b6.1.1" / "ffmpeg")
+    _activate(settings.data_path, "ffmpeg", "b6.1.1")
+    bundle = isolated / "bundle"
+    _touch(bundle / "ffmpeg")
+    monkeypatch.setattr(resolver.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    by_env = resolver.resolve_ffmpeg(
+        settings, env={"VIDTRANS_FFMPEG": "/env/ffmpeg"}, state=resolver.load_state(settings.data_path)
+    )
+    assert (by_env.source, by_env.path, by_env.command) == (
+        "env",
+        "/env/ffmpeg",
+        ("/env/ffmpeg",),
+    )
+    assert by_env.ok is True
+
+    by_config = resolver.resolve_ffmpeg(
+        settings, env={}, state=resolver.load_state(settings.data_path)
+    )
+    assert (by_config.source, by_config.path) == ("env", "/config/ffmpeg")
+
+    no_config = _settings(isolated, bundled_dir=bundle)
+    by_managed = resolver.resolve_ffmpeg(
+        no_config, env={}, state=resolver.load_state(no_config.data_path)
+    )
+    assert (by_managed.source, by_managed.path) == ("managed", str(managed))
+
+    empty_state = RuntimeState()
+    by_bundled = resolver.resolve_ffmpeg(no_config, env={}, state=empty_state)
+    assert (by_bundled.source, by_bundled.path) == ("bundled", str(bundle / "ffmpeg"))
+
+    no_bundle = _settings(isolated)
+    by_path = resolver.resolve_ffmpeg(no_bundle, env={}, state=empty_state)
+    assert (by_path.source, by_path.path) == ("path", "/usr/bin/ffmpeg")
+
+
+def test_bundled_dir_env_and_resources_layout(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(isolated)
+    resources = isolated / "resources"
+    binary = _touch(resources / "ffmpeg" / "ffmpeg")
+    by_env = resolver.resolve_ffmpeg(
+        settings, env={"VIDTRANS_BUNDLED_DIR": str(resources)}, state=RuntimeState()
+    )
+    assert (by_env.source, by_env.path) == ("bundled", str(binary))
+
+    direct = isolated / "flat"
+    flat = _touch(direct / "ffmpeg")
+    by_settings = resolver.resolve_ffmpeg(
+        _settings(isolated, bundled_dir=direct), env={}, state=RuntimeState()
+    )
+    assert (by_settings.source, by_settings.path) == ("bundled", str(flat))
+    monkeypatch.setattr(resolver.shutil, "which", lambda _name: None)
+
+
+def test_ffprobe_resolves_independently(isolated: Path) -> None:
+    settings = _settings(isolated)
+    bundle = isolated / "bundle"
+    _touch(bundle / "ffprobe")
+    resolved = resolver.resolve_ffprobe(
+        settings, env={"VIDTRANS_BUNDLED_DIR": str(bundle)}, state=RuntimeState()
+    )
+    assert (resolved.source, resolved.path, resolved.command) == (
+        "bundled",
+        str(bundle / "ffprobe"),
+        (str(bundle / "ffprobe"),),
+    )
+
+
+def test_ffmpeg_missing_when_no_candidate(isolated: Path) -> None:
+    resolved = resolver.resolve_ffmpeg(_settings(isolated), env={}, state=RuntimeState())
+    assert resolved.source == "missing"
+    assert resolved.path is None
+    assert resolved.ok is False
+    assert resolved.command == ()
+    assert resolved.message
+
+
+def test_ffmpeg_dev_fallback_uses_build_resources(isolated: Path) -> None:
+    repo = isolated / "repo"
+    binary = _touch(repo / "desktop" / "build-resources" / "ffmpeg" / "ffmpeg")
+    resolved = resolver.resolve_ffmpeg(_settings(isolated), env={}, state=RuntimeState())
+    assert (resolved.source, resolved.path) == ("dev", str(binary))
+
+
+def test_ytdlp_precedence_env_managed_bundled_path_dev(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(isolated)
+    managed = _touch(settings.data_path / "runtimes" / "yt-dlp" / "2026.12.12" / "yt-dlp")
+    _activate(settings.data_path, "yt-dlp", "2026.12.12")
+
+    env_ytdlp = _touch(isolated / "env-yt-dlp")
+    by_env = resolver.resolve_ytdlp(settings, env={"VIDTRANS_YTDLP": str(env_ytdlp)})
+    assert (by_env.source, by_env.path, by_env.command) == (
+        "env",
+        str(env_ytdlp),
+        (str(env_ytdlp),),
+    )
+
+    by_managed = resolver.resolve_ytdlp(settings, env={})
+    assert (by_managed.source, by_managed.path, by_managed.command) == (
+        "managed",
+        str(managed),
+        (str(managed),),
+    )
+
+    bundle = isolated / "bundle"
+    bundled = _touch(bundle / "yt-dlp")
+    by_bundled = resolver.resolve_ytdlp(
+        settings, env={"VIDTRANS_BUNDLED_DIR": str(bundle)}, state=RuntimeState()
+    )
+    assert (by_bundled.source, by_bundled.path) == ("bundled", str(bundled))
+
+    monkeypatch.setattr(resolver.shutil, "which", lambda name: "/usr/bin/yt-dlp")
+    by_path = resolver.resolve_ytdlp(settings, env={}, state=RuntimeState())
+    assert (by_path.source, by_path.path) == ("path", "/usr/bin/yt-dlp")
+
+    monkeypatch.setattr(resolver.shutil, "which", lambda _name: None)
+    by_dev = resolver.resolve_ytdlp(settings, env={}, state=RuntimeState())
+    assert by_dev.source == "dev"
+    assert by_dev.ok is True
+    assert by_dev.command == (sys.executable, "-m", "yt_dlp")
+
+
+def test_ytdlp_frozen_uses_hidden_cli_fallback(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    resolved = resolver.resolve_ytdlp(_settings(isolated), env={}, state=RuntimeState())
+    assert resolved.source == "dev"
+    assert resolved.ok is True
+    assert resolved.command == (sys.executable, "_ytdlp")
+
+
+def test_ytdlp_missing_module_reports_missing(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(resolver.importlib.util, "find_spec", lambda _name: None)
+    resolved = resolver.resolve_ytdlp(_settings(isolated), env={}, state=RuntimeState())
+    assert resolved.source == "missing"
+    assert resolved.ok is False
+    assert resolved.command == ()
+    assert resolved.message
+
+
+def test_probe_version_for_each_tool() -> None:
+    runner = FakeRunner()
+    ok, version, message = resolver.probe_version("yt-dlp", ("/bin/yt-dlp",), runner=runner)
+    assert (ok, version, message) == (True, "2026.12.12", "")
+    assert runner.calls[-1] == ["/bin/yt-dlp", "--version"]
+
+    ok, version, message = resolver.probe_version("ffmpeg", ("/bin/ffmpeg",), runner=runner)
+    assert (ok, version, message) == (True, "6.1.1", "")
+    assert runner.calls[-1] == ["/bin/ffmpeg", "-version"]
+
+    ok, version, message = resolver.probe_version("ffprobe", ("/bin/ffprobe",), runner=runner)
+    assert (ok, version, message) == (True, "6.1.1", "")
+    assert runner.calls[-1] == ["/bin/ffprobe", "-version"]
+
+
+def test_probe_version_failures() -> None:
+    missing = FakeRunner(missing=True)
+    ok, version, message = resolver.probe_version("ffmpeg", ("/missing/ffmpeg",), runner=missing)
+    assert ok is False
+    assert version is None
+    assert "not found" in message
+
+    failing = FakeRunner(code=2, stderr="bad binary")
+    ok, version, message = resolver.probe_version("yt-dlp", ("/bad/yt",), runner=failing)
+    assert (ok, version) == (False, None)
+    assert "bad binary" in message
+
+
+def test_validate_installation_rules() -> None:
+    runner = FakeRunner()
+    assert resolver.validate_installation("yt-dlp", ("/bin/yt-dlp",), runner=runner) == (True, "")
+    assert runner.calls[-1] == ["/bin/yt-dlp", "--version"]
+
+    ok, message = resolver.validate_installation("ffmpeg", ("/bin/ffmpeg",), runner=runner)
+    assert (ok, message) == (True, "")
+    assert ["/bin/ffmpeg", "-hide_banner", "-filters"] in runner.calls
+    assert ["/bin/ffmpeg", "-hide_banner", "-encoders"] in runner.calls
+
+    assert resolver.validate_installation("ffprobe", ("/bin/ffprobe",), runner=runner) == (True, "")
+
+    no_ass = FakeRunner(filters="Filters:\n ... subtitles V->V x\n")
+    ok, message = resolver.validate_installation("ffmpeg", ("/bin/ffmpeg",), runner=no_ass)
+    assert ok is False
+    assert "ass" in message
+
+    no_x264 = FakeRunner(encoders="Encoders:\n V..... aac aac\n")
+    ok, message = resolver.validate_installation("ffmpeg", ("/bin/ffmpeg",), runner=no_x264)
+    assert ok is False
+    assert "libx264" in message
+
+    bad_probe = FakeRunner(code=1, stderr="ffprobe failed")
+    ok, message = resolver.validate_installation("ffprobe", ("/bin/ffprobe",), runner=bad_probe)
+    assert ok is False
+    assert "ffprobe failed" in message
+
+
+def test_parse_helpers() -> None:
+    assert resolver.has_filter(ASS_FILTERS, "ass") is True
+    assert resolver.has_filter(ASS_FILTERS, "sub") is False
+    assert resolver.parse_encoder_names(ENCODERS) == {"libx264"}
+
+def test_invalid_env_override_falls_back_to_managed(
+    isolated: Path,
+) -> None:
+    settings = _settings(isolated)
+    managed = _touch(settings.data_path / "runtimes" / "yt-dlp" / "2026.12.12" / "yt-dlp")
+    _activate(settings.data_path, "yt-dlp", "2026.12.12")
+
+    resolved = resolver.resolve_ytdlp(
+        settings, env={"VIDTRANS_YTDLP": str(isolated / "missing-yt-dlp")}
+    )
+
+    assert (resolved.source, resolved.path) == ("managed", str(managed))

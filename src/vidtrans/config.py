@@ -7,7 +7,6 @@ this module only holds process-level configuration from environment variables.
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 import time
 from pathlib import Path
@@ -88,6 +87,9 @@ class Settings(BaseSettings):
     # remains accepted as an alias from earlier scaffolding.
     ffmpeg: str | None = None
     ffprobe: str | None = None
+    # Directory containing bundled ffmpeg/ffprobe binaries (desktop builds set
+    # this to `<resources>/ffmpeg`; managed installs still take precedence).
+    bundled_dir: Path | None = None
     ass_font: str | None = None
     worker_poll_interval_s: float = Field(default=1.0, gt=0)
     heartbeat_interval_s: float = Field(default=5.0, gt=0)
@@ -183,11 +185,19 @@ class Settings(BaseSettings):
         return _write_secret_file(path)
 
     def resolve_binary(self, name: str, configured: str | None) -> str | None:
-        """Resolve ffmpeg/ffprobe from configuration or PATH."""
+        """Resolve ffmpeg/ffprobe honoring explicit config then runtime resolver.
+
+        The runtime resolver checks the managed active version, bundled
+        directory, PATH and source-checkout fallback in that order.  The import
+        is lazy to avoid a circular dependency with :mod:`vidtrans.config`.
+        """
 
         if configured:
             return configured
-        return shutil.which(name)
+        from vidtrans.runtime.resolver import resolve_tool
+
+        resolved = resolve_tool(name, self)
+        return resolved.path if resolved.ok else None
 
     @property
     def ffmpeg_path(self) -> str | None:

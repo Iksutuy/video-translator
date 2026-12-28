@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import importlib.util
 import json
 import os
 import re
@@ -12,13 +11,21 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from vidtrans import __version__
 from vidtrans.config import Settings, load_settings
+from vidtrans.runtime.resolver import (
+    probe_encoders,
+    probe_filters,
+    probe_version,
+    resolve_ffmpeg,
+    resolve_ffprobe,
+    resolve_ytdlp,
+)
 
 MIN_FREE_DISK_BYTES = 2 * 1024**3
 MIN_AVAILABLE_MEMORY_BYTES = 1 * 1024**3
@@ -228,79 +235,6 @@ def find_installed_font(
     return None
 
 
-def _run_command(runner: Runner, args: list[str]) -> tuple[int | None, str, str]:
-    """Run a probe command and return ``(returncode, stdout, stderr)``.
-
-    A missing executable or timeout is reported as ``returncode=None`` with a
-    human-readable error in stdout so checks never raise.
-    """
-
-    try:
-        completed = runner(
-            args,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_CHECK_TIMEOUT_S,
-            check=False,
-        )
-    except FileNotFoundError:
-        return None, f"not found: {args[0]}", ""
-    except (OSError, subprocess.SubprocessError) as exc:
-        return None, str(exc), ""
-    return int(completed.returncode), completed.stdout or "", completed.stderr or ""
-
-
-def _probe_binary(runner: Runner, path: str | None) -> tuple[bool, Any]:
-    """Return whether a configured/discovered binary runs, plus its value."""
-
-    if not path:
-        return False, "not found on PATH"
-    code, stdout, stderr = _run_command(runner, [path, "-version"])
-    if code == 0:
-        return True, path
-    return False, stderr.strip() or stdout.strip() or f"{path} exited with {code}"
-
-
-def _parse_encoder_names(output: str) -> set[str]:
-    """Extract encoder names from ``ffmpeg -encoders`` output."""
-
-    names: set[str] = set()
-    for line in output.splitlines():
-        match = re.match(r"^\s*[A-Z.]{6}\s+(\S+)", line)
-        if match:
-            names.add(match.group(1))
-    return names
-
-
-def _has_filter(output: str, name: str) -> bool:
-    """Return whether ``ffmpeg -filters`` lists a filter with the exact name."""
-
-    pattern = re.compile(rf"^\s*[A-Z.]{{3}}\s+{re.escape(name)}\s")
-    return any(pattern.match(line) for line in output.splitlines())
-
-
-def _probe_filters(runner: Runner, ffmpeg: str) -> tuple[bool, Any]:
-    """Check that ffmpeg's filter list contains the ``ass`` (libass) filter."""
-
-    code, stdout, stderr = _run_command(runner, [ffmpeg, "-hide_banner", "-filters"])
-    if code != 0:
-        return False, stderr.strip() or stdout.strip() or f"ffmpeg exited with {code}"
-    if _has_filter(stdout, "ass"):
-        return True, True
-    return False, "ass filter not listed"
-
-
-def _probe_encoders(runner: Runner, ffmpeg: str) -> tuple[set[str], Any]:
-    """Return available encoder names and an optional error message."""
-
-    code, stdout, stderr = _run_command(runner, [ffmpeg, "-hide_banner", "-encoders"])
-    if code != 0:
-        return set(), stderr.strip() or stdout.strip() or f"ffmpeg exited with {code}"
-    return _parse_encoder_names(stdout), None
-
-
 def _disk_usage_probe(path: Path) -> DiskUsage:
     """Return ``(total, used, free)`` bytes for the filesystem holding ``path``."""
 
@@ -317,23 +251,6 @@ def _memory_probe() -> MemoryStatus:
     return int(info.total), int(info.available)
 
 
-def _ytdlp_probe() -> tuple[bool, str]:
-    """Return whether yt-dlp is importable and its installed version."""
-
-    try:
-        spec = importlib.util.find_spec("yt_dlp")
-    except (ImportError, ValueError):
-        spec = None
-    if spec is None:
-        return False, "not installed"
-    try:
-        from importlib.metadata import version
-
-        return True, version("yt-dlp")
-    except Exception:  # noqa: BLE001 - frozen builds may lack distribution metadata
-        return True, "installed"
-
-
 def _cuda_probe() -> bool:
     """Return whether CTranslate2 reports a usable CUDA device."""
 
@@ -345,16 +262,79 @@ def _cuda_probe() -> bool:
         return False
 
 
-def _check(name: str, ok: bool, value: Any, *, required: bool = True) -> dict[str, Any]:
-    """Build one check entry for the JSON report."""
+def _ytdlp_probe(
+    settings: Settings | None = None,
+    *,
+    runner: Runner | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[bool, str]:
+    """Resolve yt-dlp and execute its ``--version`` command.
 
-    return {"name": name, "ok": bool(ok), "required": required, "value": value}
+    Returns:
+        ``(ok, version_or_error)``; this executes the resolved runner instead
+        of only checking that the ``yt_dlp`` Python module is importable.
+    """
+
+    resolved = resolve_ytdlp(settings, env=env)
+    if not resolved.command:
+        return False, resolved.message or "yt-dlp not found"
+    ok, version, message = probe_version("yt-dlp", resolved.command, runner=runner)
+    if ok and version:
+        return True, version
+    return False, message or "yt-dlp failed"
+
+
+def _check(
+    name: str,
+    ok: bool,
+    value: Any,
+    *,
+    label: str | None = None,
+    required: bool = True,
+    detail: str = "",
+    path: str | None = None,
+    source: str | None = None,
+) -> dict[str, Any]:
+    """Build one environment check entry (name/label/ok/required/value/...)."""
+
+    return {
+        "name": name,
+        "label": label or name,
+        "ok": bool(ok),
+        "required": required,
+        "value": value,
+        "detail": detail,
+        "path": path,
+        "source": source or ("path" if ok else "missing"),
+    }
+
+
+def _host_source(ok: bool) -> str:
+    """Return the check source enum for a non-binary host/filesystem check."""
+
+    return "path" if ok else "missing"
+
+
+def _probe_binary_version(
+    run: Runner, tool: str, command: tuple[str, ...]
+) -> tuple[bool, str, str]:
+    """Probe an executable's version and return ``(ok, value, detail)``."""
+
+    if not command:
+        message = f"{tool} not found"
+        return False, message, message
+    ok, version, message = probe_version(tool, command, runner=run)
+    if ok and version:
+        return True, version, ""
+    failure = message or f"{tool} failed"
+    return False, failure, failure
 
 
 def collect_checks(
     settings: Settings,
     *,
     runner: Runner | None = None,
+    env: Mapping[str, str] | None = None,
     platform: str | None = None,
     font_dirs: Sequence[Path] | None = None,
     registry_entries: Sequence[tuple[str, str]] | None = None,
@@ -368,52 +348,214 @@ def collect_checks(
     Required checks are ffmpeg, ffprobe, libass, libx264, yt-dlp, a writable
     data directory, free disk, available memory and a CJK font; they decide
     ``ok``. CUDA, NVENC and VideoToolbox are optional capability reports.
+    Binaries are resolved through :mod:`vidtrans.runtime.resolver` and the
+    resolved yt-dlp is executed (``--version``) instead of only checking that
+    the Python module is importable.
     """
 
     run = runner or subprocess.run
     cuda_check = cuda_probe or _cuda_probe
-    ytdlp_check = ytdlp_probe or _ytdlp_probe
     disk_check = disk_usage_probe or _disk_usage_probe
     memory_check = memory_probe or _memory_probe
     checks: list[dict[str, Any]] = []
     warnings: list[str] = []
 
-    ffmpeg = settings.ffmpeg_path
-    ffprobe = settings.ffprobe_path
-    ffmpeg_ok, ffmpeg_value = _probe_binary(run, ffmpeg)
-    ffprobe_ok, ffprobe_value = _probe_binary(run, ffprobe)
-    checks.append(_check("ffmpeg", ffmpeg_ok, ffmpeg_value))
-    checks.append(_check("ffprobe", ffprobe_ok, ffprobe_value))
+    ffmpeg_res = resolve_ffmpeg(settings, env=env)
+    ffprobe_res = resolve_ffprobe(settings, env=env)
+    ffmpeg_ok, ffmpeg_value, ffmpeg_detail = _probe_binary_version(
+        run, "ffmpeg", ffmpeg_res.command
+    )
+    ffprobe_ok, ffprobe_value, ffprobe_detail = _probe_binary_version(
+        run, "ffprobe", ffprobe_res.command
+    )
+    checks.append(
+        _check(
+            "ffmpeg",
+            ffmpeg_ok,
+            ffmpeg_value,
+            label="ffmpeg",
+            detail=ffmpeg_detail,
+            path=ffmpeg_res.path,
+            source=ffmpeg_res.source,
+        )
+    )
+    checks.append(
+        _check(
+            "ffprobe",
+            ffprobe_ok,
+            ffprobe_value,
+            label="ffprobe",
+            detail=ffprobe_detail,
+            path=ffprobe_res.path,
+            source=ffprobe_res.source,
+        )
+    )
 
-    if ffmpeg:
-        libass_ok, libass_value = _probe_filters(run, ffmpeg)
-        checks.append(_check("libass", libass_ok, libass_value))
-        encoders, encoder_error = _probe_encoders(run, ffmpeg)
-        if encoder_error is not None:
-            checks.append(_check("libx264", False, encoder_error))
-            checks.append(_check("nvenc", False, encoder_error, required=False))
-            checks.append(_check("videotoolbox", False, encoder_error, required=False))
-        else:
-            checks.append(_check("libx264", "libx264" in encoders, "libx264" in encoders))
+    if ffmpeg_res.command:
+        libass_ok, libass_message = probe_filters(ffmpeg_res.command, runner=run)
+        checks.append(
+            _check(
+                "libass",
+                libass_ok,
+                libass_ok,
+                label="libass",
+                detail=libass_message,
+                path=ffmpeg_res.path,
+                source=ffmpeg_res.source,
+            )
+        )
+        encoders, encoder_error = probe_encoders(ffmpeg_res.command, runner=run)
+        if encoders is None:
+            detail = encoder_error or "ffmpeg encoders unavailable"
             checks.append(
-                _check("nvenc", "h264_nvenc" in encoders, "h264_nvenc" in encoders, required=False)
+                _check(
+                    "libx264",
+                    False,
+                    False,
+                    label="libx264",
+                    detail=detail,
+                    path=ffmpeg_res.path,
+                    source=ffmpeg_res.source,
+                )
+            )
+            checks.append(
+                _check(
+                    "nvenc",
+                    False,
+                    False,
+                    label="NVENC",
+                    required=False,
+                    detail=detail,
+                    path=ffmpeg_res.path,
+                    source=ffmpeg_res.source,
+                )
+            )
+            checks.append(
+                _check(
+                    "videotoolbox",
+                    False,
+                    False,
+                    label="VideoToolbox",
+                    required=False,
+                    detail=detail,
+                    path=ffmpeg_res.path,
+                    source=ffmpeg_res.source,
+                )
+            )
+        else:
+            has_x264 = "libx264" in encoders
+            checks.append(
+                _check(
+                    "libx264",
+                    has_x264,
+                    has_x264,
+                    label="libx264",
+                    detail="" if has_x264 else "libx264 encoder not listed",
+                    path=ffmpeg_res.path,
+                    source=ffmpeg_res.source,
+                )
+            )
+            checks.append(
+                _check(
+                    "nvenc",
+                    "h264_nvenc" in encoders,
+                    "h264_nvenc" in encoders,
+                    label="NVENC",
+                    required=False,
+                    path=ffmpeg_res.path,
+                    source=ffmpeg_res.source,
+                )
             )
             checks.append(
                 _check(
                     "videotoolbox",
                     "h264_videotoolbox" in encoders,
                     "h264_videotoolbox" in encoders,
+                    label="VideoToolbox",
                     required=False,
+                    path=ffmpeg_res.path,
+                    source=ffmpeg_res.source,
                 )
             )
     else:
-        checks.append(_check("libass", False, ffmpeg_value))
-        checks.append(_check("libx264", False, ffmpeg_value))
-        checks.append(_check("nvenc", False, ffmpeg_value, required=False))
-        checks.append(_check("videotoolbox", False, ffmpeg_value, required=False))
+        detail = ffmpeg_detail or ffmpeg_value
+        checks.append(
+            _check(
+                "libass",
+                False,
+                False,
+                label="libass",
+                detail=detail,
+                path=ffmpeg_res.path,
+                source=ffmpeg_res.source,
+            )
+        )
+        checks.append(
+            _check(
+                "libx264",
+                False,
+                False,
+                label="libx264",
+                detail=detail,
+                path=ffmpeg_res.path,
+                source=ffmpeg_res.source,
+            )
+        )
+        checks.append(
+            _check(
+                "nvenc",
+                False,
+                False,
+                label="NVENC",
+                required=False,
+                detail=detail,
+                path=ffmpeg_res.path,
+                source=ffmpeg_res.source,
+            )
+        )
+        checks.append(
+            _check(
+                "videotoolbox",
+                False,
+                False,
+                label="VideoToolbox",
+                required=False,
+                detail=detail,
+                path=ffmpeg_res.path,
+                source=ffmpeg_res.source,
+            )
+        )
 
-    ytdlp_ok, ytdlp_value = ytdlp_check()
-    checks.append(_check("yt_dlp", ytdlp_ok, ytdlp_value))
+    ytdlp_res = resolve_ytdlp(settings, env=env)
+    if ytdlp_probe is not None:
+        ytdlp_ok, ytdlp_value = ytdlp_probe()
+        ytdlp_detail = "" if ytdlp_ok else str(ytdlp_value)
+    elif not ytdlp_res.command:
+        ytdlp_ok = False
+        ytdlp_value = ytdlp_res.message or "yt-dlp not found"
+        ytdlp_detail = str(ytdlp_value)
+    else:
+        ytdlp_ok, ytdlp_version, ytdlp_message = probe_version(
+            "yt-dlp", ytdlp_res.command, runner=run
+        )
+        if ytdlp_ok and ytdlp_version:
+            ytdlp_value = ytdlp_version
+            ytdlp_detail = ""
+        else:
+            ytdlp_ok = False
+            ytdlp_value = ytdlp_message or "yt-dlp failed"
+            ytdlp_detail = str(ytdlp_value)
+    checks.append(
+        _check(
+            "yt_dlp",
+            ytdlp_ok,
+            ytdlp_value,
+            label="yt-dlp",
+            detail=ytdlp_detail,
+            path=ytdlp_res.path,
+            source=ytdlp_res.source,
+        )
+    )
 
     try:
         settings.ensure_dirs()
@@ -422,10 +564,22 @@ def collect_checks(
         Path(probe_name).unlink()
         data_ok = True
         data_value: Any = str(settings.data_path)
+        data_detail = ""
     except OSError as exc:
         data_ok = False
         data_value = str(exc)
-    checks.append(_check("data_dir_writable", data_ok, data_value))
+        data_detail = str(exc)
+    checks.append(
+        _check(
+            "data_dir_writable",
+            data_ok,
+            data_value,
+            label="Data directory",
+            detail=data_detail,
+            path=str(settings.data_path),
+            source=_host_source(data_ok),
+        )
+    )
 
     probe_path = settings.data_path
     while not probe_path.exists() and probe_path != probe_path.parent:
@@ -439,10 +593,22 @@ def collect_checks(
             "total_bytes": int(total),
             "required_bytes": MIN_FREE_DISK_BYTES,
         }
+        disk_detail = ""
     except OSError as exc:
         disk_ok = False
         disk_value = str(exc)
-    checks.append(_check("disk", disk_ok, disk_value))
+        disk_detail = str(exc)
+    checks.append(
+        _check(
+            "disk",
+            disk_ok,
+            disk_value,
+            label="Disk space",
+            detail=disk_detail,
+            path=str(probe_path),
+            source=_host_source(disk_ok),
+        )
+    )
 
     try:
         total_memory, available_memory = memory_check()
@@ -452,10 +618,22 @@ def collect_checks(
             "total_bytes": int(total_memory),
             "required_bytes": MIN_AVAILABLE_MEMORY_BYTES,
         }
+        memory_detail = ""
     except Exception as exc:  # noqa: BLE001 - psutil may fail on unusual platforms
         memory_ok = False
         memory_value = str(exc)
-    checks.append(_check("memory", memory_ok, memory_value))
+        memory_detail = str(exc)
+    checks.append(
+        _check(
+            "memory",
+            memory_ok,
+            memory_value,
+            label="Memory",
+            detail=memory_detail,
+            path=None,
+            source=_host_source(memory_ok),
+        )
+    )
 
     requested_font = settings.font_name
     font_match = find_installed_font(
@@ -479,16 +657,33 @@ def collect_checks(
                 "path": font_match.path if font_match else None,
                 "fallback": fallback,
             },
+            label="CJK font",
+            detail="" if font_match else f"font not found: {requested_font}",
+            path=font_match.path if font_match else None,
+            source=_host_source(font_match is not None),
         )
     )
 
     try:
         cuda_available = bool(cuda_check())
         cuda_value: Any = cuda_available
+        cuda_detail = ""
     except Exception as exc:  # noqa: BLE001 - detection must never crash the check
         cuda_available = False
         cuda_value = str(exc)
-    checks.append(_check("cuda", cuda_available, cuda_value, required=False))
+        cuda_detail = str(exc)
+    checks.append(
+        _check(
+            "cuda",
+            cuda_available,
+            cuda_value,
+            label="CUDA",
+            required=False,
+            detail=cuda_detail,
+            path=None,
+            source=_host_source(cuda_available),
+        )
+    )
 
     required_failures = [item["name"] for item in checks if item["required"] and not item["ok"]]
     return {
@@ -571,7 +766,48 @@ def build_parser() -> argparse.ArgumentParser:
 
     hash_password = sub.add_parser("hash-password", help="generate an Argon2 password hash")
     hash_password.set_defaults(func=lambda _args: _hash_password())
+
+    # Hidden command used by the frozen sidecar instead of ``python -m yt_dlp``.
+    # A NUL prefix_chars disables argparse option handling so every argument
+    # (including --version, -J, --cookies, ...) is forwarded verbatim.
+    hidden = sub.add_parser(
+        "_ytdlp",
+        add_help=False,
+        prefix_chars="\x00",
+    )
+    hidden.add_argument("args", nargs=argparse.REMAINDER)
+    hidden.set_defaults(func=_run_ytdlp)
+    # Keep the hidden command out of `--help` and the usage choices list.
+    actions = getattr(sub, "_choices_actions", None)
+    if isinstance(actions, list):
+        visible = [action for action in actions if getattr(action, "dest", None) != "_ytdlp"]
+        sub._choices_actions = visible  # type: ignore[attr-defined]
+        if visible:
+            sub.metavar = "{" + ",".join(a.dest for a in visible) + "}"  # type: ignore[attr-defined]
     return parser
+
+
+def _run_ytdlp(args: argparse.Namespace) -> int:
+    """Run the bundled yt-dlp module, forwarding CLI arguments unchanged.
+
+    ``yt_dlp.main`` terminates via ``SystemExit``; that exit status is mapped
+    to the CLI return code (string errors are printed to stderr and map to 1).
+    """
+
+    from yt_dlp import main as yt_dlp_main
+
+    try:
+        result = yt_dlp_main(list(args.args))
+    except SystemExit as exc:
+        code = exc.code
+        if code is None:
+            return 0
+        if isinstance(code, int):
+            return code
+        if code:
+            print(str(code), file=sys.stderr)
+        return 1
+    return int(result) if isinstance(result, int) else 0
 
 
 def _run_worker() -> int:

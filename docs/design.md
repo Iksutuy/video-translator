@@ -551,3 +551,10 @@ OptionsResponse:
 - Material Design 3 · Color roles：<https://m3.material.io/styles/color/roles>
 - Material Color Utilities：<https://github.com/material-foundation/material-color-utilities>
 - WCAG 2.2 Contrast：<https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html>
+
+## 18. 0.3.0 增量设计（运行环境 / 模型预设 / 可观测性）
+
+- **运行环境**：新增 `vidtrans.runtime`，包含固定版本目录（`catalog.py`）、状态（`state.py`）、解析（`resolver.py`）、下载安装（`installer.py`）与本地 Whisper 模型管理（`models.py`）。解析优先级：显式环境变量/设置 → 受管 active 版本 → `VIDTRANS_BUNDLED_DIR` 内置目录 → PATH → 开发模式模块回退。安装下载按固定 SHA-256 校验，单文件流式写入与 gzip 解压，原子替换，安装后可执行验证；安装不自动激活，回滚消费 previous，当前激活版本不可删除。`vidtrans _ytdlp` 隐藏命令修复 PyInstaller 冻结后 `sys.executable -m yt_dlp` 失效问题。
+- **模型预设**：`providers/presets.py` 为 LLM/ASR/TTS 提供按能力的预设（百炼、火山、DeepSeek、自定义 OpenAI 兼容）；设置配置新增 `provider_id` 与 `workspace_id` 并兼容旧值。LLM 通过 `POST /settings/models` 调用 `{base_url}/models` 获取列表，失败回退预设。ASR/TTS 原生适配器位于 `providers/{asr,tts}/`，由工厂按 `provider_id`/协议构造；百炼 ASR 输出真实句/词时间戳，火山 Ark ASR 分片生成近似时间轴并显式警告；百炼/火山 TTS 原生接口统一返回音频字节。
+- **日志**：`logging.py` 增加上下文 request/task id、JSONL 格式化、轮转文件与脱敏（含 URL 查询签名参数）；`api/middleware.py` 为每个请求记录方法/路径/状态/耗时并返回 `X-Request-ID`；`api/routers/diagnostics.py` 提供列表/尾部/下载；任务、阶段、worker、provider、环境与设置操作接入 `log_event`，同时保留任务日志文件。
+- **前端**：设置页按 `?tab=` 分为模型服务、本地 ASR、运行环境、下载与上传、通用、日志与诊断；启动预检必需项缺失时显示门禁，可选失败仅警告。环境与日志 API 保持认证；`/environment/preflight` 公开只读供桌面壳与登录后界面使用。

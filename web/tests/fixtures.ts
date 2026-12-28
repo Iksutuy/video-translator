@@ -1,8 +1,12 @@
 import { vi } from "vitest";
 
 import type {
+  DiagnosticLogContent,
+  DiagnosticLogList,
+  EnvironmentStatus,
   OptionsResponse,
   ParseResponse,
+  ProviderPresetsResponse,
   ProviderSettings,
   SettingsResponse,
   TaskDetail,
@@ -225,6 +229,8 @@ export const TEST_SECRET_MASK = "••••";
 export function makeSettings(overrides: Partial<SettingsResponse> = {}): SettingsResponse {
   const providers: ProviderSettings = {
     llm: {
+      provider_id: "openai",
+      workspace_id: "",
       base_url: "https://llm.example.test/v1",
       api_key: TEST_SECRET_MASK,
       model: "demo-model",
@@ -232,11 +238,15 @@ export function makeSettings(overrides: Partial<SettingsResponse> = {}): Setting
       timeout_s: 120,
     },
     asr_cloud: {
+      provider_id: "openai",
+      workspace_id: "",
       base_url: "https://asr.example.test/v1",
       api_key: TEST_SECRET_MASK,
       model: "whisper-demo",
     },
     tts_cloud: {
+      provider_id: "openai",
+      workspace_id: "",
       base_url: "https://tts.example.test/v1",
       api_key: TEST_SECRET_MASK,
       model: "tts-demo",
@@ -265,6 +275,283 @@ export function makeSettings(overrides: Partial<SettingsResponse> = {}): Setting
     providers,
     cookies: { youtube: { configured: false }, bilibili: { configured: false } },
     limits: { max_duration_s: 7200, max_upload_bytes: 2 * 1024 * 1024 * 1024, max_tts_duration_s: 7200 },
+    ...overrides,
+  };
+}
+
+/** Build `GET /api/v1/settings/presets` matching the backend preset registry. */
+export function makePresets(overrides: Partial<ProviderPresetsResponse> = {}): ProviderPresetsResponse {
+  return {
+    llm: overrides.llm ?? [
+      {
+        id: "bailian",
+        label: "阿里云百炼",
+        protocol: "openai",
+        base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        models: [
+          { id: "qwen3.7-plus", label: "Qwen3.7-Plus" },
+          { id: "qwen3.8-flash", label: "Qwen3.8-Flash" },
+        ],
+        default_model: "qwen3.7-plus",
+        voices: [],
+        fields: [],
+        docs_url: "https://help.aliyun.com/zh/model-studio/",
+        notes: "OpenAI 兼容",
+      },
+      {
+        id: "volcengine",
+        label: "火山方舟",
+        protocol: "openai",
+        base_url: "https://ark.cn-beijing.volces.com/api/v3",
+        models: [
+          { id: "doubao-seed-2-2-turbo-261215", label: "Doubao Seed 2.2 Turbo" },
+          { id: "doubao-seed-2-1-pro-260915", label: "Doubao Seed 2.1 Pro" },
+        ],
+        default_model: "doubao-seed-2-2-turbo-261215",
+        voices: [],
+        fields: [],
+        docs_url: "https://www.volcengine.com/docs/82379",
+        notes: "OpenAI 兼容",
+      },
+      {
+        id: "deepseek",
+        label: "DeepSeek",
+        protocol: "openai",
+        base_url: "https://api.deepseek.com",
+        models: [
+          { id: "deepseek-flash", label: "DeepSeek Flash" },
+          { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
+        ],
+        default_model: "deepseek-flash",
+        voices: [],
+        fields: [],
+        docs_url: "https://api-docs.deepseek.com/",
+        notes: "OpenAI 兼容",
+      },
+    ],
+    asr_cloud: overrides.asr_cloud ?? [
+      {
+        id: "bailian",
+        label: "阿里云百炼 ASR",
+        protocol: "bailian_asr",
+        base_url: "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com",
+        models: [{ id: "qwen-audio-3.1-asr-flash", label: "Qwen-Audio-3.1-ASR-Flash" }],
+        default_model: "qwen-audio-3.1-asr-flash",
+        voices: [],
+        fields: ["workspace_id"],
+        docs_url: "https://help.aliyun.com/zh/model-studio/",
+        notes: "原生接口，需业务空间 ID",
+      },
+      {
+        id: "volcengine",
+        label: "火山方舟 ASR",
+        protocol: "volcengine_ark_asr",
+        base_url: "https://ark.cn-beijing.volces.com/api/v3",
+        models: [{ id: "doubao-seed-2-1-lite-260915", label: "Doubao Seed 2.1 Lite" }],
+        default_model: "doubao-seed-2-1-lite-260915",
+        voices: [],
+        fields: [],
+        docs_url: "https://www.volcengine.com/docs/82379",
+        notes: "Ark Responses 接口",
+      },
+    ],
+    tts_cloud: overrides.tts_cloud ?? [
+      {
+        id: "bailian",
+        label: "阿里云百炼 TTS",
+        protocol: "bailian_tts",
+        base_url: "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com",
+        models: [{ id: "qwen-audio-3.1-tts-flash", label: "Qwen-Audio-3.1-TTS-Flash" }],
+        default_model: "qwen-audio-3.1-tts-flash",
+        voices: [
+          { id: "longanhuan_v3.1", label: "龙安欢" },
+          { id: "longxiaochun_v3.1", label: "龙小淳" },
+        ],
+        fields: ["workspace_id"],
+        docs_url: "https://help.aliyun.com/zh/model-studio/",
+        notes: "原生接口，需业务空间 ID",
+      },
+      {
+        id: "volcengine",
+        label: "火山豆包语音 TTS",
+        protocol: "volcengine_tts",
+        base_url: "https://voice.cn-beijing.volces.com/api/v3",
+        models: [{ id: "doubao-seed-tts-3.0", label: "Doubao Seed TTS 3.0" }],
+        default_model: "doubao-seed-tts-3.0",
+        voices: [{ id: "multi_female_tuanzi_v3_uranus_bigtts", label: "团子" }],
+        fields: [],
+        docs_url: "https://www.volcengine.com/docs/6561",
+        notes: "原生接口",
+      },
+    ],
+  };
+}
+
+/** Build `GET /api/v1/environment` and `/environment/preflight` status. */
+export function makeEnvironment(overrides: Partial<EnvironmentStatus> = {}): EnvironmentStatus {
+  const base: EnvironmentStatus = {
+    ok: true,
+    required_ok: true,
+    checked_at: "2026-12-28T00:00:00+00:00",
+    platform: "linux-x64",
+    checks: [
+      {
+        name: "ffmpeg",
+        label: "ffmpeg / ffprobe",
+        ok: true,
+        required: true,
+        value: "6.1.1",
+        detail: "",
+        path: "/usr/bin/ffmpeg",
+        source: "path",
+      },
+      {
+        name: "yt-dlp",
+        label: "yt-dlp",
+        ok: true,
+        required: true,
+        value: "2026.12.12",
+        detail: "",
+        path: "/usr/bin/yt-dlp",
+        source: "path",
+      },
+      {
+        name: "cuda",
+        label: "CUDA（本地 GPU ASR）",
+        ok: true,
+        required: false,
+        value: "",
+        detail: "可选：未检测到 CUDA 时使用 CPU",
+        path: "",
+        source: "missing",
+      },
+    ],
+    tools: [
+      {
+        id: "yt-dlp",
+        label: "yt-dlp",
+        description: "视频下载器",
+        notes: "用于解析与下载视频",
+        current: { version: "2026.12.12", path: "/usr/bin/yt-dlp", source: "path", ok: true, message: "" },
+        active_version: "2026.12.12",
+        previous_version: null,
+        installed: [
+          {
+            version: "2026.12.12",
+            path: "/data/runtimes/yt-dlp/2026.12.12/yt-dlp",
+            size_bytes: 31_000_000,
+            installed_at: "2026-12-27T00:00:00+00:00",
+          },
+        ],
+        available: [
+          { version: "2026.12.12", label: "latest", size_bytes: 31_000_000, notes: "最新稳定版" },
+          { version: "2026.11.01", label: "previous", size_bytes: 30_000_000, notes: "上一稳定版" },
+        ],
+      },
+      {
+        id: "ffmpeg",
+        label: "ffmpeg / ffprobe",
+        description: "音视频处理工具（成对安装）",
+        notes: "用于转码、压制与音频提取",
+        current: { version: "6.1.1", path: "/usr/bin/ffmpeg", source: "path", ok: true, message: "" },
+        active_version: "6.1.1",
+        previous_version: "6.0.0",
+        installed: [
+          {
+            version: "6.1.1",
+            path: "/data/runtimes/ffmpeg/6.1.1/ffmpeg",
+            size_bytes: 78_000_000,
+            installed_at: "2026-12-27T00:00:00+00:00",
+          },
+          {
+            version: "6.0.0",
+            path: "/data/runtimes/ffmpeg/6.0.0/ffmpeg",
+            size_bytes: 75_000_000,
+            installed_at: "2026-12-20T00:00:00+00:00",
+          },
+        ],
+        available: [{ version: "6.1.1", label: "latest", size_bytes: 78_000_000, notes: "最新稳定版" }],
+      },
+    ],
+    models: [
+      {
+        name: "tiny",
+        label: "Tiny",
+        installed: true,
+        size_bytes: 75_000_000,
+        download_bytes: 75_000_000,
+        revision: "rev-tiny",
+        installed_at: "2026-12-27T00:00:00+00:00",
+      },
+      {
+        name: "base",
+        label: "Base",
+        installed: false,
+        size_bytes: 0,
+        download_bytes: 145_000_000,
+        revision: "rev-base",
+        installed_at: null,
+      },
+      {
+        name: "small",
+        label: "Small",
+        installed: false,
+        size_bytes: 0,
+        download_bytes: 483_000_000,
+        revision: "rev-small",
+        installed_at: null,
+      },
+      {
+        name: "medium",
+        label: "Medium",
+        installed: false,
+        size_bytes: 0,
+        download_bytes: 1_500_000_000,
+        revision: "rev-medium",
+        installed_at: null,
+      },
+      {
+        name: "large-v3",
+        label: "Large v3",
+        installed: false,
+        size_bytes: 0,
+        download_bytes: 3_100_000_000,
+        revision: "rev-large",
+        installed_at: null,
+      },
+    ],
+  };
+  return {
+    ...base,
+    ...overrides,
+    checks: overrides.checks ?? base.checks,
+    tools: overrides.tools ?? base.tools,
+    models: overrides.models ?? base.models,
+  };
+}
+
+/** Build `GET /api/v1/diagnostics/logs`. */
+export function makeDiagnosticLogs(overrides: Partial<DiagnosticLogList> = {}): DiagnosticLogList {
+  const base: DiagnosticLogList = {
+    dir: "/data/logs",
+    files: [
+      { name: "app.jsonl", size_bytes: 2048, modified_at: "2026-12-28T00:10:00+00:00" },
+      { name: "app.jsonl.1", size_bytes: 1024, modified_at: "2026-12-27T23:00:00+00:00" },
+    ],
+  };
+  return { ...base, ...overrides };
+}
+
+/** Build `GET /api/v1/diagnostics/logs/{name}?tail=N`. */
+export function makeDiagnosticLogContent(
+  name = "app.jsonl",
+  overrides: Partial<DiagnosticLogContent> = {},
+): DiagnosticLogContent {
+  return {
+    name,
+    lines: ['{"event":"startup","level":"info"}', '{"event":"ready","level":"info"}'],
+    total_lines: 2,
+    truncated: false,
     ...overrides,
   };
 }
@@ -334,7 +621,7 @@ export function requestInfo(input: RequestInfo | URL, init: RequestInit | undefi
  * `<App />` on every render.
  */
 export function withBootstrap(options: OptionsResponse, handler: MockHandler): MockHandler {
-  return (url, init) => {
+  return async (url, init) => {
     const { path, method } = requestInfo(url, init);
     if (path === "/api/v1/auth/status" && method === "GET") {
       return mockJson({ auth_enabled: false, authenticated: true });
@@ -342,7 +629,17 @@ export function withBootstrap(options: OptionsResponse, handler: MockHandler): M
     if (path === "/api/v1/options" && method === "GET") {
       return mockJson(options);
     }
-    return handler(url, init);
+    const response = await handler(url, init);
+    if (response) {
+      return response;
+    }
+    if (path === "/api/v1/environment/preflight" && method === "GET") {
+      return mockJson(makeEnvironment());
+    }
+    if (path === "/api/v1/settings/presets" && method === "GET") {
+      return mockJson(makePresets());
+    }
+    return undefined;
   };
 }
 

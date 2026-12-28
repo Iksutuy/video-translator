@@ -11,8 +11,12 @@ export interface RuntimePaths {
   dataDir: string;
   logsDir: string;
   webDist: string | null;
-  ffmpeg: string | null;
-  ffprobe: string | null;
+  /**
+   * Directory holding bundled ffmpeg/ffprobe binaries (or null in source
+   * checkouts without `VIDTRANS_BUNDLED_DIR`). The backend resolves managed
+   * versions first and falls back to this directory.
+   */
+  bundledDir: string | null;
   backendBin: string | null;
 }
 
@@ -40,7 +44,9 @@ const SIDECAR_NAME = "vidtrans-backend";
  * Resolve bundled resources, data directory and backend executable.
  *
  * Packaged builds read everything from Electron's resources directory; source
- * checkouts use the repository's `web/dist`, PATH ffmpeg or explicit env vars.
+ * checkouts use the repository's `web/dist`, `VIDTRANS_BUNDLED_DIR`, PATH
+ * ffmpeg or explicit env overrides. No concrete ffmpeg/ffprobe binary paths
+ * are resolved or injected here so the backend's managed-tool resolution wins.
  */
 export function resolveRuntimePaths(input: ResolveInput): RuntimePaths {
   const env = input.env ?? process.env;
@@ -57,8 +63,7 @@ export function resolveRuntimePaths(input: ResolveInput): RuntimePaths {
       dataDir,
       logsDir,
       webDist: path.join(resources, "web", "dist"),
-      ffmpeg: env.VIDTRANS_FFMPEG || path.join(ffmpegDir, `ffmpeg${exeSuffix}`),
-      ffprobe: env.VIDTRANS_FFPROBE || path.join(ffmpegDir, `ffprobe${exeSuffix}`),
+      bundledDir: ffmpegDir,
       backendBin: path.join(resources, "backend", `${SIDECAR_NAME}${exeSuffix}`),
     };
   }
@@ -69,8 +74,7 @@ export function resolveRuntimePaths(input: ResolveInput): RuntimePaths {
     dataDir,
     logsDir,
     webDist: env.VIDTRANS_WEB_DIST_DIR || path.join(input.repoRoot, "web", "dist"),
-    ffmpeg: env.VIDTRANS_FFMPEG || null,
-    ffprobe: env.VIDTRANS_FFPROBE || null,
+    bundledDir: env.VIDTRANS_BUNDLED_DIR || null,
     backendBin: env.VIDTRANS_BACKEND_BIN || null,
   };
 }
@@ -106,7 +110,9 @@ export function buildBackendInvocation(
 
 /**
  * Environment for the backend process: persistent user data, bundled SPA and
- * bundled ffmpeg/ffprobe. User-provided provider keys are inherited untouched.
+ * the bundled ffmpeg directory. User-provided provider keys and explicit
+ * ffmpeg/ffprobe overrides are inherited untouched; concrete bundled binary
+ * paths are not injected so managed tool versions take precedence.
  */
 export function buildBackendEnv(
   paths: RuntimePaths,
@@ -120,11 +126,8 @@ export function buildBackendEnv(
   if (paths.webDist && existsSync(paths.webDist)) {
     env.VIDTRANS_WEB_DIST_DIR = paths.webDist;
   }
-  if (paths.ffmpeg && existsSync(paths.ffmpeg)) {
-    env.VIDTRANS_FFMPEG = paths.ffmpeg;
-  }
-  if (paths.ffprobe && existsSync(paths.ffprobe)) {
-    env.VIDTRANS_FFPROBE = paths.ffprobe;
+  if (paths.bundledDir && existsSync(paths.bundledDir)) {
+    env.VIDTRANS_BUNDLED_DIR = paths.bundledDir;
   }
   env.PYTHONUNBUFFERED = "1";
   return env;

@@ -25,7 +25,7 @@ from vidtrans.media.render import (
 )
 from vidtrans.platforms.ytdlp import SubtitleChoice, YtDlpDownloader
 from vidtrans.providers.tts.base import TtsRequest
-from vidtrans.providers.tts.openai_compat import OpenAiCompatibleTtsProvider
+from vidtrans.providers.tts.factory import build_tts_provider, validate_tts_config
 from vidtrans.providers.upload.base import UploadResult
 from vidtrans.providers.upload.factory import (
     LocalConfig,
@@ -60,11 +60,9 @@ class RuntimeBackend:
         self.settings_service = settings_service
         self.cache = cache
         self.runner = runner or ProcessRunner()
-        self.downloader = downloader or YtDlpDownloader(self.runner)
+        self.downloader = downloader or YtDlpDownloader(self.runner, settings=settings)
         self.client_factory = client_factory
-        self._asr = AsrService(
-            settings, settings_service, client_factory=client_factory
-        )
+        self._asr = AsrService(settings, settings_service, client_factory=client_factory)
         self._translation = TranslationService(
             settings=settings,
             settings_service=settings_service,
@@ -145,14 +143,17 @@ class RuntimeBackend:
         return self._translation.translate(cues, options, on_progress)
 
     def has_tts(self) -> bool:
+        """Return whether cloud TTS is configured (legacy or native protocol)."""
+
         config = self.settings_service.get_provider("tts_cloud")
         voice = config.get("voice") or config.get("default_voice")
-        return bool(
-            config.get("api_key")
-            and config.get("model")
-            and config.get("base_url")
-            and voice
-        )
+        if not voice:
+            return False
+        try:
+            validate_tts_config(config)
+        except ConfigError:
+            return False
+        return True
 
     def synthesize_dub(
         self,
@@ -170,25 +171,14 @@ class RuntimeBackend:
         voice = options.tts_voice or config.get("voice") or config.get("default_voice") or ""
         if not voice:
             raise TtsError("未配置 TTS 音色")
-        if self.client_factory is not None:
-            client = self.client_factory(
-                api_key=config["api_key"], base_url=config["base_url"], timeout=120
-            )
-        else:
-            from openai import OpenAI
-
-            client = OpenAI(
-                api_key=config["api_key"], base_url=config["base_url"], timeout=120
-            )
+        provider = build_tts_provider(config, client_factory=self.client_factory)
+        provider_id = str(config.get("provider_id") or "openai").strip().lower() or "openai"
         response_format = str(config.get("response_format") or "mp3")
-        provider = OpenAiCompatibleTtsProvider(
-            client, str(config["model"]), response_format=response_format
-        )
         service = TtsService(
             provider,
             # Cache entries must not be shared across different TTS providers
-            # that happen to use the same model name.
-            provider_model=f"{config['base_url']}|{config['model']}",
+            # that happen to use the same model name or protocol.
+            provider_model=f"{config['base_url']}|{config['model']}|{provider_id}",
             cache_dir=self.settings.tts_cache_dir,
             cache=self.cache,
             duration_probe=lambda path: self.probe_media(path).duration_ms,
@@ -203,6 +193,7 @@ class RuntimeBackend:
             max_duration_s=self.settings.max_tts_duration_s,
             response_format=response_format,
         )
+
         def report_synthesis(value: float) -> None:
             clamped = min(1.0, max(0.0, value))
             on_progress(clamped * _SYNTHESIS_PROGRESS_SHARE)
@@ -223,9 +214,7 @@ class RuntimeBackend:
 
         def report_dub(value: float) -> None:
             clamped = min(1.0, max(0.0, value))
-            on_progress(
-                _SYNTHESIS_PROGRESS_SHARE + (1.0 - _SYNTHESIS_PROGRESS_SHARE) * clamped
-            )
+            on_progress(_SYNTHESIS_PROGRESS_SHARE + (1.0 - _SYNTHESIS_PROGRESS_SHARE) * clamped)
 
         return build_dub_track(
             result.clips,

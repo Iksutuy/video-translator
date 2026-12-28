@@ -2,15 +2,17 @@
 """Fetch and validate release ffmpeg/ffprobe binaries.
 
 The desktop release bundles ffmpeg/ffprobe so end users do not install media
-tools separately.  Sources are pinned:
+tools separately.  Sources are pinned in :mod:`vidtrans.runtime.catalog`:
 
 * All platforms: ``ffmpeg-static`` b6.1.1 (GPL static FFmpeg with libass and
-  libx264; linux-x64, win32-x64 and darwin-arm64) plus ``ffprobe-static`` 3.1.0.
+  libx264; linux-x64, win32-x64 and darwin-arm64) providing both
+  ``ffmpeg-<platform>.gz`` and ``ffprobe-<platform>.gz``.
 
-Run on the target OS in CI, or pass ``--source-dir`` during local builds to
-copy already-installed binaries.  The script verifies the ``ass`` filter,
-``libx264`` encoder and ``ffprobe -version`` whenever the target matches the
-current platform.
+Downloads are verified against the pinned SHA-256 digests before the
+single-file gzip archives are decompressed.  Run on the target OS in CI, or
+pass ``--source-dir`` during local builds to copy already-installed binaries.
+The script verifies the ``ass`` filter, ``libx264`` encoder and
+``ffprobe -version`` whenever the target matches the current platform.
 """
 
 from __future__ import annotations
@@ -22,52 +24,70 @@ import shutil
 import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DEST = ROOT / "desktop" / "build-resources" / "ffmpeg"
-FFMPEG_STATIC_VERSION = "b6.1.1"
-FFMPEG_STATIC_BASE = (
-    f"https://github.com/eugeneware/ffmpeg-static/releases/download/{FFMPEG_STATIC_VERSION}"
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from vidtrans.runtime.catalog import (  # noqa: E402
+    FFMPEG_PLATFORMS,
+    FFMPEG_VERSION,
+    ffmpeg_license_url,
+    get_release,
 )
-FFPROBE_STATIC_URL = "https://registry.npmjs.org/ffprobe-static/-/ffprobe-static-3.1.0.tgz"
-FFMPEG_ASSET = {
-    "linux": "ffmpeg-linux-x64",
-    "win": "ffmpeg-win32-x64",
-    "mac": "ffmpeg-darwin-arm64",
-}
-FFPROBE_MEMBER = {
-    "linux": "package/bin/linux/x64/ffprobe",
-    "win": "package/bin/win32/x64/ffprobe.exe",
-    "mac": "package/bin/darwin/arm64/ffprobe",
-}
+
+DEFAULT_DEST = ROOT / "desktop" / "build-resources" / "ffmpeg"
+
 
 @dataclass(frozen=True)
 class Target:
+    """Pinned release assets for one build-script platform key."""
+
     name: str
     exe_suffix: str
     ffmpeg_asset: str
-    ffprobe_member: str
+    ffprobe_asset: str
     ffmpeg_url: str
-    ffprobe_url: str = FFPROBE_STATIC_URL
-    ffmpeg_license_url: str = ""
+    ffprobe_url: str
+    ffmpeg_sha256: str
+    ffprobe_sha256: str
+    ffmpeg_license_url: str
 
 
-TARGETS = {
-    platform: Target(
-        name=platform,
-        exe_suffix=".exe" if platform == "win" else "",
-        ffmpeg_asset=asset,
-        ffprobe_member=FFPROBE_MEMBER[platform],
-        ffmpeg_url=f"{FFMPEG_STATIC_BASE}/{asset}.gz",
-        ffmpeg_license_url=f"{FFMPEG_STATIC_BASE}/{asset.removeprefix('ffmpeg-')}.LICENSE",
-    )
-    for platform, asset in FFMPEG_ASSET.items()
-}
+def _build_targets() -> dict[str, Target]:
+    """Derive fetch targets from the pinned runtime catalog."""
+
+    release = get_release("ffmpeg", FFMPEG_VERSION)
+    if release is None:
+        raise RuntimeError(f"ffmpeg catalog release {FFMPEG_VERSION} is missing")
+    targets: dict[str, Target] = {}
+    for name, platform_key in FFMPEG_PLATFORMS.items():
+        assets = {asset.component: asset for asset in release.assets.get(platform_key, ())}
+        ffmpeg_asset = assets.get("ffmpeg")
+        ffprobe_asset = assets.get("ffprobe")
+        if ffmpeg_asset is None or ffprobe_asset is None:
+            raise RuntimeError(f"ffmpeg catalog assets missing for {platform_key}")
+        targets[name] = Target(
+            name=name,
+            exe_suffix=".exe" if name == "win" else "",
+            ffmpeg_asset=ffmpeg_asset.filename,
+            ffprobe_asset=ffprobe_asset.filename,
+            ffmpeg_url=ffmpeg_asset.url,
+            ffprobe_url=ffprobe_asset.url,
+            ffmpeg_sha256=ffmpeg_asset.sha256,
+            ffprobe_sha256=ffprobe_asset.sha256,
+            ffmpeg_license_url=ffmpeg_license_url(platform_key),
+        )
+    return targets
+
+
+TARGETS = _build_targets()
+
 
 def current_platform() -> str:
     """Map ``sys.platform`` to a release platform key."""
@@ -80,11 +100,31 @@ def current_platform() -> str:
 
 
 def sha256(path: Path) -> str:
+    """Return the SHA-256 hex digest of a file."""
+
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def verify_sha256(path: Path, expected: str, label: str = "") -> None:
+    """Verify a downloaded file against its pinned SHA-256 digest.
+
+    Side effects:
+        Removes ``path`` when the digest mismatches.
+
+    Raises:
+        RuntimeError: The digest does not match ``expected``.
+    """
+
+    actual = sha256(path)
+    if actual.lower() != expected.lower():
+        path.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"{label or path.name} SHA-256 mismatch: expected {expected}, got {actual}"
+        )
 
 
 def download(url: str, destination: Path) -> None:
@@ -93,55 +133,48 @@ def download(url: str, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temp = destination.with_suffix(destination.suffix + ".part")
     print(f"Downloading {url}", flush=True)
-    with urllib.request.urlopen(url, timeout=120) as response, temp.open("wb") as out:
-        total = int(response.headers.get("content-length") or 0)
-        done = 0
-        while True:
-            chunk = response.read(1024 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
-            done += len(chunk)
-            if total:
-                print(f"\r  {done * 100 // total:3d}%  {done // (1024 * 1024)} MiB", end="", flush=True)
+    try:
+        with urllib.request.urlopen(url, timeout=120) as response, temp.open("wb") as out:
+            total = int(response.headers.get("content-length") or 0)
+            done = 0
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                if total:
+                    print(
+                        f"\r  {done * 100 // total:3d}%  {done // (1024 * 1024)} MiB",
+                        end="",
+                        flush=True,
+                    )
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
     print("", flush=True)
     temp.replace(destination)
 
 
-def _find_named(extracted: Path, names: set[str]) -> Path | None:
-    for path in extracted.rglob("*"):
-        if path.is_file() and path.name.lower() in names:
-            return path
-    return None
-
-
 def extract_release(platform: str, dest: Path, workdir: Path) -> tuple[Path, Path]:
-    """Fetch ffmpeg (gzip) and ffprobe (npm tarball) from pinned releases."""
+    """Fetch verified ffmpeg/ffprobe gzip assets and decompress both binaries."""
 
     target = TARGETS[platform]
-    ffmpeg_gz = workdir / f"{target.ffmpeg_asset}.gz"
-    ffprobe_tgz = workdir / "ffprobe-static-3.1.0.tgz"
+    ffmpeg_gz = workdir / target.ffmpeg_asset
+    ffprobe_gz = workdir / target.ffprobe_asset
     download(target.ffmpeg_url, ffmpeg_gz)
-    download(target.ffprobe_url, ffprobe_tgz)
+    verify_sha256(ffmpeg_gz, target.ffmpeg_sha256, target.ffmpeg_asset)
+    download(target.ffprobe_url, ffprobe_gz)
+    verify_sha256(ffprobe_gz, target.ffprobe_sha256, target.ffprobe_asset)
+
     dest.mkdir(parents=True, exist_ok=True)
     ffmpeg = dest / f"ffmpeg{target.exe_suffix}"
     ffprobe = dest / f"ffprobe{target.exe_suffix}"
     with gzip.open(ffmpeg_gz, "rb") as source, ffmpeg.open("wb") as output:
         shutil.copyfileobj(source, output)
-    with tarfile.open(ffprobe_tgz) as bundle:
-        member = bundle.getmember(target.ffprobe_member)
-        extracted = bundle.extractfile(member)
-        if extracted is None:
-            raise RuntimeError(f"ffprobe-static tarball missing {target.ffprobe_member}")
-        with ffprobe.open("wb") as output:
-            shutil.copyfileobj(extracted, output)
-        try:
-            probe_license = bundle.extractfile("package/LICENSE")
-            if probe_license is not None:
-                with (dest / "FFPROBE_LICENSE.txt").open("wb") as output:
-                    shutil.copyfileobj(probe_license, output)
-        except KeyError:
-            pass
+    with gzip.open(ffprobe_gz, "rb") as source, ffprobe.open("wb") as output:
+        shutil.copyfileobj(source, output)
+
     # Preserve the builder's license notice next to the binaries.
     try:
         license_tmp = workdir / "ffmpeg.LICENSE"
@@ -153,6 +186,8 @@ def extract_release(platform: str, dest: Path, workdir: Path) -> tuple[Path, Pat
 
 
 def copy_local(source: Path, platform: str, dest: Path) -> tuple[Path, Path]:
+    """Copy locally built/installed ffmpeg and ffprobe binaries into ``dest``."""
+
     suffix = ".exe" if platform == "win" else ""
     source = source.resolve()
     ffmpeg = source / f"ffmpeg{suffix}"
@@ -168,6 +203,8 @@ def copy_local(source: Path, platform: str, dest: Path) -> tuple[Path, Path]:
 
 
 def _run(binary: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run a binary with captured output and no shell."""
+
     return subprocess.run(
         [str(binary), *args],
         capture_output=True,
@@ -201,10 +238,14 @@ def validate(binaries: tuple[Path, Path], platform: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point: fetch/copy, verify and validate ffmpeg + ffprobe."""
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", choices=sorted(TARGETS), default=current_platform())
     parser.add_argument("--dest", type=Path, default=DEFAULT_DEST)
-    parser.add_argument("--source-dir", type=Path, help="copy local ffmpeg/ffprobe instead of downloading")
+    parser.add_argument(
+        "--source-dir", type=Path, help="copy local ffmpeg/ffprobe instead of downloading"
+    )
     parser.add_argument("--force", action="store_true", help="re-download/copy even if present")
     parser.add_argument("--no-validate", action="store_true")
     args = parser.parse_args(argv)
@@ -241,8 +282,10 @@ def main(argv: list[str] | None = None) -> int:
     notice = ROOT / "THIRD_PARTY_NOTICES.md"
     if notice.is_file():
         shutil.copy2(notice, dest / "THIRD_PARTY_NOTICES.md")
-    print(f"FFmpeg ready: {ffmpeg} ({ffmpeg.stat().st_size // (1024 * 1024)} MiB), "
-          f"{ffprobe} ({ffprobe.stat().st_size // (1024 * 1024)} MiB)")
+    print(
+        f"FFmpeg ready: {ffmpeg} ({ffmpeg.stat().st_size // (1024 * 1024)} MiB), "
+        f"{ffprobe} ({ffprobe.stat().st_size // (1024 * 1024)} MiB)"
+    )
     return 0
 
 

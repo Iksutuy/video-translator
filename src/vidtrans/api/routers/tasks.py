@@ -17,6 +17,7 @@ from vidtrans.api.security import check_same_origin, require_auth
 from vidtrans.domain.errors import ValidationError
 from vidtrans.domain.models import TaskStatus
 from vidtrans.domain.options import TaskOptions
+from vidtrans.logging import log_event
 from vidtrans.platforms.urls import validate_source_url
 
 router = APIRouter(prefix="/api/v1/tasks", dependencies=[Depends(require_auth)])
@@ -75,6 +76,13 @@ def create_task(payload: TaskCreateRequest, request: Request) -> dict[str, Any]:
         title=info.title,
         duration_s=info.duration_s,
     )
+    log_event(
+        "task.created",
+        message=f"task {task.id} created",
+        task_id=task.id,
+        platform=ref.platform,
+        status=task.status.value,
+    )
     return task_detail(request.app, task)
 
 
@@ -112,6 +120,12 @@ def cancel_task(task_id: str, request: Request) -> dict[str, Any]:
 
     check_same_origin(request)
     task = request.app.state.repository.request_cancel(task_id)
+    log_event(
+        "task.cancel_requested",
+        message=f"task {task_id} cancel requested",
+        task_id=task_id,
+        status=task.status.value,
+    )
     return task_detail(request.app, task)
 
 
@@ -123,11 +137,25 @@ def retry_task(task_id: str, request: Request) -> dict[str, Any]:
     try:
         request.app.state.repository.retry_task(task_id)
     except ValueError as exc:
+        log_event(
+            "task.retry_rejected",
+            level="warning",
+            message=f"task {task_id} retry rejected",
+            task_id=task_id,
+            reason=str(exc),
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "invalid_state", "message": str(exc)},
         ) from exc
-    return _detail(request, task_id)
+    detail = _detail(request, task_id)
+    log_event(
+        "task.retried",
+        message=f"task {task_id} retried",
+        task_id=task_id,
+        status=detail.get("status"),
+    )
+    return detail
 
 
 @router.get("/{task_id}/logs")

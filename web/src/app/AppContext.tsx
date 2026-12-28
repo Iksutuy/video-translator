@@ -8,6 +8,8 @@ export interface AppContextValue {
   options: OptionsResponse;
   /** Re-fetch `/options` (used after settings changes / login). */
   refreshOptions: () => Promise<void>;
+  /** Re-fetch `/environment/preflight` after environment changes (optional in tests). */
+  refreshPreflight?: () => Promise<void>;
   /** Clear the session and return the app to the login screen. */
   logout: () => Promise<void>;
 }
@@ -18,7 +20,7 @@ export const AppContext = createContext<AppContextValue | null>(null);
  * Access app-level options and auth actions. Must be used inside the provider
  * rendered by the authenticated app shell.
  *
- * @returns Options, `refreshOptions` and `logout`.
+ * @returns Options, `refreshOptions`, optional `refreshPreflight` and `logout`.
  * @throws Error when used outside the app provider.
  */
 export function useApp(): AppContextValue {

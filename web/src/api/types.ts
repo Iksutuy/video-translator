@@ -227,7 +227,15 @@ export interface AuthStatus {
   authenticated: boolean;
 }
 
-export interface LlmSettings {
+/** Cloud provider settings shared by every preset-capable capability. */
+export interface CloudProviderIdentity {
+  /** Provider preset id (`openai` means a custom OpenAI-compatible endpoint). */
+  provider_id: string;
+  /** Business workspace id required by some native presets (e.g. Bailian). */
+  workspace_id: string;
+}
+
+export interface LlmSettings extends CloudProviderIdentity {
   base_url: string;
   api_key: string;
   model: string;
@@ -235,7 +243,7 @@ export interface LlmSettings {
   timeout_s: number;
 }
 
-export interface AsrCloudSettings {
+export interface AsrCloudSettings extends CloudProviderIdentity {
   base_url: string;
   api_key: string;
   model: string;
@@ -246,7 +254,7 @@ export interface VoiceCatalogEntry {
   label?: string;
 }
 
-export interface TtsCloudSettings {
+export interface TtsCloudSettings extends CloudProviderIdentity {
   base_url: string;
   api_key: string;
   model: string;
@@ -316,4 +324,152 @@ export interface CookieMutationResult {
   ok: boolean;
   site: CookieSite;
   configured: boolean;
+}
+
+/** Capabilities that expose provider presets and remote model discovery. */
+export type ModelCapability = "llm" | "asr_cloud" | "tts_cloud";
+
+/** One model or voice entry returned by a preset or model-discovery call. */
+export interface PresetModelEntry {
+  id: string;
+  label?: string;
+}
+
+/** One provider preset from `GET /api/v1/settings/presets`. */
+export interface ProviderPreset {
+  id: string;
+  label: string;
+  protocol: string;
+  base_url: string;
+  models: PresetModelEntry[];
+  default_model: string;
+  voices: PresetModelEntry[];
+  /** Default TTS voice id when the preset defines one. */
+  default_voice?: string;
+  /** Extra settings fields the preset requires, e.g. `workspace_id`. */
+  fields: string[];
+  docs_url: string;
+  notes: string;
+}
+
+/** `GET /api/v1/settings/presets` response. */
+export interface ProviderPresetsResponse {
+  llm: ProviderPreset[];
+  asr_cloud: ProviderPreset[];
+  tts_cloud: ProviderPreset[];
+}
+
+/** `POST /api/v1/settings/models` request. */
+export interface ModelFetchRequest {
+  capability: ModelCapability;
+  provider_id: string;
+  base_url?: string;
+  /** Only sent when the user typed a new key; masked/blank values are omitted. */
+  api_key?: string;
+  workspace_id?: string;
+}
+
+/** `POST /api/v1/settings/models` response. */
+export interface ModelFetchResponse {
+  models: PresetModelEntry[];
+  voices: PresetModelEntry[];
+  source: "remote" | "preset";
+  warning?: string | null;
+}
+
+/** Where a resolved runtime tool/binary came from. */
+export type RuntimeSource = "bundled" | "managed" | "env" | "path" | "dev" | "missing";
+
+/** One environment check row (`GET /api/v1/environment`). */
+export interface EnvironmentCheck {
+  name: string;
+  label: string;
+  ok: boolean;
+  required: boolean;
+  /** Resolved value reported by the check (version string, boolean flag, …). */
+  value: string | number | boolean | null;
+  detail: string;
+  path: string | null;
+  source: RuntimeSource;
+}
+
+/** Currently resolved binary for a runtime tool. */
+export interface ToolCurrentStatus {
+  version: string;
+  path: string;
+  source: RuntimeSource;
+  ok: boolean;
+  message: string;
+}
+
+/** An installed managed version of a runtime tool. */
+export interface InstalledToolVersion {
+  version: string;
+  path: string;
+  size_bytes: number;
+  installed_at: string;
+}
+
+/** A version offered by the runtime catalog. */
+export interface AvailableToolVersion {
+  version: string;
+  label: string;
+  size_bytes: number;
+  notes: string;
+}
+
+/** One managed runtime tool (yt-dlp, ffmpeg/ffprobe pair). */
+export interface EnvironmentTool {
+  id: string;
+  label: string;
+  description: string;
+  notes: string;
+  current: ToolCurrentStatus;
+  active_version: string | null;
+  previous_version: string | null;
+  installed: InstalledToolVersion[];
+  available: AvailableToolVersion[];
+}
+
+/** One local ASR model in the runtime catalog. */
+export interface EnvironmentModel {
+  name: string;
+  label: string;
+  installed: boolean;
+  size_bytes: number;
+  download_bytes: number;
+  revision: string;
+  installed_at: string | null;
+}
+
+/** `GET /api/v1/environment` and `GET /api/v1/environment/preflight` response. */
+export interface EnvironmentStatus {
+  ok: boolean;
+  required_ok: boolean;
+  checked_at: string;
+  platform: string;
+  checks: EnvironmentCheck[];
+  tools: EnvironmentTool[];
+  models: EnvironmentModel[];
+}
+
+/** One log file from `GET /api/v1/diagnostics/logs`. */
+export interface DiagnosticLogFile {
+  name: string;
+  size_bytes: number;
+  modified_at: string;
+}
+
+/** `GET /api/v1/diagnostics/logs` response. */
+export interface DiagnosticLogList {
+  dir: string;
+  files: DiagnosticLogFile[];
+}
+
+/** `GET /api/v1/diagnostics/logs/{name}?tail=N` response. */
+export interface DiagnosticLogContent {
+  name: string;
+  lines: string[];
+  total_lines: number;
+  truncated: boolean;
 }

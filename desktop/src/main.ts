@@ -213,7 +213,43 @@ async function startBackend(): Promise<{ port: number; origin: string }> {
     () => isQuitting || child.exitCode !== null || backendProcess === null,
   );
   backendReady = true;
+  void logStartupPreflight(origin);
   return { port, origin };
+}
+
+/**
+ * Record the backend's startup environment preflight in the desktop log.
+ * This is diagnostics only: the SPA shows the interactive gate, and a failed
+ * or unauthorised request must never block the window from loading.
+ */
+async function logStartupPreflight(origin: string): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const response = await fetch(`${origin}/api/v1/environment/preflight`, {
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      writeLog(`[desktop] startup preflight unavailable status=${response.status}\n`);
+      return;
+    }
+    const payload = (await response.json()) as {
+      ok?: boolean;
+      required_ok?: boolean;
+      checks?: Array<{ name?: string; ok?: boolean }>;
+    };
+    const failed = (payload.checks ?? [])
+      .filter((check) => check.ok === false)
+      .map((check) => check.name ?? "unknown")
+      .join(",");
+    writeLog(
+      `[desktop] startup preflight required_ok=${String(payload.required_ok)} ok=${String(payload.ok)} failed=${failed || "none"}\n`,
+    );
+  } catch (error) {
+    writeLog(`[desktop] startup preflight error: ${errorMessage(error)}\n`);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Close the backend log stream exactly once. */

@@ -100,13 +100,20 @@ def options_response(app) -> dict[str, Any]:
     asr_cloud = service.get_provider("asr_cloud")
     tts_cloud = service.get_provider("tts_cloud")
     upload = service.get_provider("upload")
-    cloud_asr = bool(asr_cloud.get("api_key") and asr_cloud.get("model") and asr_cloud.get("base_url"))
-    cloud_tts = bool(
-        tts_cloud.get("api_key")
-        and tts_cloud.get("model")
-        and tts_cloud.get("base_url")
-        and (tts_cloud.get("voice") or tts_cloud.get("default_voice"))
-    )
+    try:
+        from vidtrans.providers.asr.factory import validate_asr_config
+
+        validate_asr_config(asr_cloud)
+        cloud_asr = True
+    except Exception:  # noqa: BLE001 - incomplete provider config is reported to the UI
+        cloud_asr = False
+    try:
+        from vidtrans.providers.tts.factory import validate_tts_config
+
+        validate_tts_config(tts_cloud)
+        cloud_tts = bool(tts_cloud.get("voice") or tts_cloud.get("default_voice"))
+    except Exception:  # noqa: BLE001 - incomplete provider config is reported to the UI
+        cloud_tts = False
     llm_ok = bool(llm.get("api_key") and llm.get("model") and llm.get("base_url"))
     s3 = upload.get("s3") or {}
     webdav = upload.get("webdav") or {}

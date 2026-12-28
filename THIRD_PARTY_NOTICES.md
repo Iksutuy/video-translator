@@ -17,8 +17,9 @@ project's own non-commercial license.
 - **ffmpeg (all platforms)**: [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)
   release `b6.1.1` (`ffmpeg-linux-x64`, `ffmpeg-win32-x64`,
   `ffmpeg-darwin-arm64`), static GPL builds with libass and libx264.
-- **ffprobe (all platforms)**: [ffprobe-static](https://www.npmjs.com/package/ffprobe-static)
-  `3.1.0` (`package/bin/{linux/x64,win32/x64,darwin/arm64}/ffprobe`).
+- **ffprobe (all platforms)**: the matching [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)
+  release `b6.1.1` asset (`ffprobe-linux-x64`, `ffprobe-win32-x64`,
+  `ffprobe-darwin-arm64`), so ffmpeg and ffprobe are the same FFmpeg version.
 - **Windows / Linux / macOS**: the same pinned sources are used for every
   platform so the bundled ffmpeg feature set and license posture are uniform.
 - **License texts**: the builder-supplied license/readme files are downloaded

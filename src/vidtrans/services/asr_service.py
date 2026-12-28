@@ -8,12 +8,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from vidtrans.config import Settings
-from vidtrans.domain.errors import AsrUnavailableError
+from vidtrans.domain.errors import AsrUnavailableError, ConfigError
 from vidtrans.domain.transcript import Segment
 from vidtrans.infra.device import detect_cuda
 from vidtrans.providers.asr.base import AsrProvider
+from vidtrans.providers.asr.factory import build_asr_provider, validate_asr_config
 from vidtrans.providers.asr.faster_whisper import FasterWhisperProvider
-from vidtrans.providers.asr.openai_compat import OpenAiCompatibleAsrProvider
+from vidtrans.runtime.models import local_model_path
 from vidtrans.services.settings_service import SettingsService
 
 AsrMode = Literal["cloud", "local_gpu", "local_cpu"]
@@ -72,8 +73,14 @@ class AsrService:
         self._provider_factory = provider_factory
 
     def cloud_configured(self) -> bool:
+        """Return whether the saved cloud ASR config can build a provider."""
+
         config = self._settings_service.get_provider("asr_cloud")
-        return bool(config.get("api_key") and config.get("model") and config.get("base_url"))
+        try:
+            validate_asr_config(config)
+        except ConfigError:
+            return False
+        return True
 
     def resolve_mode(self, requested: str) -> AsrMode:
         return resolve_asr_mode(
@@ -99,28 +106,26 @@ class AsrService:
         if self._provider_factory is not None:
             return self._provider_factory(mode)
         if mode == "cloud":
-            config = self._settings_service.get_provider("asr_cloud")
-            if not (config.get("api_key") and config.get("model") and config.get("base_url")):
-                raise AsrUnavailableError("云 ASR 尚未配置")
-            if self._client_factory is not None:
-                client = self._client_factory(
-                    api_key=config["api_key"], base_url=config["base_url"]
+            config = dict(self._settings_service.get_provider("asr_cloud"))
+            if model_override:
+                config["model"] = model_override
+            try:
+                return build_asr_provider(
+                    config,
+                    client_factory=self._client_factory,
+                    ffmpeg_path=self._settings.ffmpeg_path,
                 )
-            else:
-                from openai import OpenAI
-
-                client = OpenAI(api_key=config["api_key"], base_url=config["base_url"])
-            return OpenAiCompatibleAsrProvider(
-                client=client,
-                model=str(model_override or config["model"]),
-                ffmpeg_path=self._settings.ffmpeg_path,
-            )
+            except ConfigError as exc:
+                raise AsrUnavailableError(exc.message) from exc
         local = self._settings_service.get_provider("local_asr")
         model_name = str(model_override or local.get("model") or "small")
         device = ("auto" if allow_cuda_fallback else "cuda") if mode == "local_gpu" else "cpu"
         compute_type = str(local.get("compute_type") or "auto")
+        installed = local_model_path(self._settings, model_name)
         return FasterWhisperProvider(
-            model_name=model_name,
+            # A managed copy has a flat pinned snapshot directory; loading it
+            # directly avoids a network download and HF cache layout ambiguity.
+            model_name=str(installed) if installed is not None else model_name,
             device=device,
             compute_type=compute_type,
             cuda_detector=self._cuda_detector,

@@ -2,9 +2,15 @@ import type {
   AuthStatus,
   CookieMutationResult,
   CookieSite,
+  DiagnosticLogContent,
+  DiagnosticLogList,
+  EnvironmentStatus,
   HealthResponse,
+  ModelFetchRequest,
+  ModelFetchResponse,
   OptionsResponse,
   ParseResponse,
+  ProviderPresetsResponse,
   ProviderSettings,
   ProviderTestResult,
   SettingsResponse,
@@ -274,6 +280,60 @@ export const api = {
   /** POST /api/v1/settings/test */
   testProvider: (provider: TestProviderName): Promise<ProviderTestResult> =>
     request<ProviderTestResult>("/settings/test", { method: "POST", body: jsonBody({ provider }) }),
+
+  /** GET /api/v1/settings/presets */
+  getPresets: (): Promise<ProviderPresetsResponse> =>
+    request<ProviderPresetsResponse>("/settings/presets"),
+
+  /** POST /api/v1/settings/models — discover models/voices for a capability preset. */
+  fetchModels: (payload: ModelFetchRequest): Promise<ModelFetchResponse> =>
+    request<ModelFetchResponse>("/settings/models", { method: "POST", body: jsonBody(payload) }),
+
+  /** GET /api/v1/environment — runtime tools, checks and local ASR models. */
+  getEnvironment: (): Promise<EnvironmentStatus> => request<EnvironmentStatus>("/environment"),
+
+  /** GET /api/v1/environment/preflight — startup gate status. */
+  getPreflight: (): Promise<EnvironmentStatus> => request<EnvironmentStatus>("/environment/preflight"),
+
+  /** POST /api/v1/environment/tools/{tool}/install */
+  installTool: (tool: string, version: string): Promise<EnvironmentStatus> =>
+    request<EnvironmentStatus>(`/environment/tools/${encodeURIComponent(tool)}/install`, {
+      method: "POST",
+      body: jsonBody({ version }),
+    }),
+
+  /** POST /api/v1/environment/tools/{tool}/activate */
+  activateTool: (tool: string, version: string): Promise<EnvironmentStatus> =>
+    request<EnvironmentStatus>(`/environment/tools/${encodeURIComponent(tool)}/activate`, {
+      method: "POST",
+      body: jsonBody({ version }),
+    }),
+
+  /** POST /api/v1/environment/tools/{tool}/rollback */
+  rollbackTool: (tool: string): Promise<EnvironmentStatus> =>
+    request<EnvironmentStatus>(`/environment/tools/${encodeURIComponent(tool)}/rollback`, { method: "POST" }),
+
+  /** DELETE /api/v1/environment/tools/{tool}/versions/{version} */
+  deleteToolVersion: (tool: string, version: string): Promise<EnvironmentStatus> =>
+    request<EnvironmentStatus>(
+      `/environment/tools/${encodeURIComponent(tool)}/versions/${encodeURIComponent(version)}`,
+      { method: "DELETE" },
+    ),
+
+  /** POST /api/v1/environment/models/{name}/download */
+  downloadModel: (name: string): Promise<EnvironmentStatus> =>
+    request<EnvironmentStatus>(`/environment/models/${encodeURIComponent(name)}/download`, { method: "POST" }),
+
+  /** DELETE /api/v1/environment/models/{name} */
+  deleteModel: (name: string): Promise<EnvironmentStatus> =>
+    request<EnvironmentStatus>(`/environment/models/${encodeURIComponent(name)}`, { method: "DELETE" }),
+
+  /** GET /api/v1/diagnostics/logs */
+  listDiagnosticLogs: (): Promise<DiagnosticLogList> => request<DiagnosticLogList>("/diagnostics/logs"),
+
+  /** GET /api/v1/diagnostics/logs/{name}?tail=N */
+  readDiagnosticLog: (name: string, tail = 500): Promise<DiagnosticLogContent> =>
+    request<DiagnosticLogContent>(`/diagnostics/logs/${encodeURIComponent(name)}${buildQuery({ tail })}`),
 };
 
 /**
@@ -309,4 +369,14 @@ export function artifactUrl(taskId: string, name: string): string {
  */
 export function thumbnailUrl(taskId: string): string {
   return `${API_BASE}/thumbnails/${encodeURIComponent(taskId)}`;
+}
+
+/**
+ * Download URL for one diagnostic log file.
+ *
+ * @param name File name listed by `GET /api/v1/diagnostics/logs`.
+ * @returns Same-origin URL serving the log as an attachment.
+ */
+export function diagnosticLogDownloadUrl(name: string): string {
+  return `${API_BASE}/diagnostics/logs/${encodeURIComponent(name)}/download`;
 }

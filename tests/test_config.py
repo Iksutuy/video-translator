@@ -56,3 +56,48 @@ def test_ensure_dirs(tmp_path: Path) -> None:
 def test_sqlalchemy_url_is_sqlite_file(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path / "data")
     assert settings.sqlalchemy_url.startswith("sqlite:///")
+
+
+def test_ffmpeg_paths_use_runtime_resolver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vidtrans.runtime import resolver
+    from vidtrans.runtime.state import InstalledVersion, RuntimeState, save_state
+
+    for name in (
+        "VIDTRANS_FFMPEG",
+        "VIDTRANS_FFMPEG_BIN",
+        "VIDTRANS_FFPROBE",
+        "VIDTRANS_FFPROBE_BIN",
+        "VIDTRANS_BUNDLED_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(resolver.shutil, "which", lambda _name: None)
+    data_dir = tmp_path / "data"
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "ffmpeg").write_bytes(b"ffmpeg")
+    (bundle / "ffprobe").write_bytes(b"ffprobe")
+
+    settings = Settings(data_dir=data_dir, secret_key="test", bundled_dir=bundle)
+    assert settings.ffmpeg_path == str(bundle / "ffmpeg")
+    assert settings.ffprobe_path == str(bundle / "ffprobe")
+
+    managed = data_dir / "runtimes" / "ffmpeg" / "b6.1.1"
+    managed.mkdir(parents=True)
+    (managed / "ffmpeg").write_bytes(b"ffmpeg")
+    (managed / "ffprobe").write_bytes(b"ffprobe")
+    state = RuntimeState()
+    tool = state.for_tool("ffmpeg")
+    tool.active = "b6.1.1"
+    tool.installed["b6.1.1"] = InstalledVersion("b6.1.1", "2026-12-28T00:00:00+00:00", 12)
+    save_state(data_dir, state)
+    assert settings.ffmpeg_path == str(managed / "ffmpeg")
+    assert settings.ffprobe_path == str(managed / "ffprobe")
+
+    explicit = Settings(data_dir=data_dir, secret_key="test", ffmpeg_bin="/custom/ffmpeg")
+    assert explicit.ffmpeg_path == "/custom/ffmpeg"
+
+    monkeypatch.setattr(resolver.shutil, "which", lambda name: f"/usr/bin/{name}")
+    plain = Settings(data_dir=tmp_path / "empty", secret_key="test")
+    assert plain.ffmpeg_path == "/usr/bin/ffmpeg"

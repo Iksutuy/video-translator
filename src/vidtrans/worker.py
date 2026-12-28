@@ -21,7 +21,7 @@ from vidtrans.infra.migrate import run_migrations
 from vidtrans.infra.queue import TaskQueue
 from vidtrans.infra.repository import CacheRepository, SettingsRepository, TaskRepository
 from vidtrans.infra.secrets import SecretStore
-from vidtrans.logging import configure_logging
+from vidtrans.logging import configure_logging, log_event, set_redaction_secrets
 from vidtrans.pipeline.context import PipelineBackend
 from vidtrans.pipeline.orchestrator import run_task
 from vidtrans.pipeline.runtime import RuntimeBackend
@@ -49,8 +49,17 @@ class HeartbeatThread:
             try:
                 if not self._repository.heartbeat(self._task_id, self._worker_id):
                     return
-            except Exception:  # noqa: BLE001 - keep the heartbeat loop alive
+            except Exception as exc:  # noqa: BLE001 - keep the heartbeat loop alive
                 LOG.exception("heartbeat failed for task %s", self._task_id)
+                log_event(
+                    "worker.heartbeat.error",
+                    level="error",
+                    message=f"heartbeat failed for task {self._task_id}",
+                    task_id=self._task_id,
+                    worker_id=self._worker_id,
+                    error_type=type(exc).__name__,
+                    error=str(exc),
+                )
 
     def stop(self) -> None:
         self._stop.set()
@@ -89,6 +98,13 @@ class WorkerLoop:
         count = self.repository.requeue_stale(cutoff)
         if count:
             LOG.warning("requeued %s stale task(s)", count)
+            log_event(
+                "worker.stale_requeued",
+                level="warning",
+                message=f"requeued {count} stale task(s)",
+                worker_id=self.worker_id,
+                count=count,
+            )
         return count
 
     def run_once(self) -> TaskRecord | None:
@@ -98,6 +114,12 @@ class WorkerLoop:
         if task is None:
             return None
         LOG.info("worker %s claimed task %s", self.worker_id, task.id)
+        log_event(
+            "worker.task.claimed",
+            message=f"worker {self.worker_id} claimed task {task.id}",
+            task_id=task.id,
+            worker_id=self.worker_id,
+        )
         heartbeat = HeartbeatThread(
             self.repository, task.id, self.worker_id, self.heartbeat_interval_s
         )
@@ -114,22 +136,43 @@ class WorkerLoop:
             heartbeat.stop()
 
     def run_forever(self, stop_event: threading.Event | None = None) -> None:
-        """Poll until stop_event is set."""
+        """Poll until stop_event is set, logging start/stop and loop errors."""
 
         stop = stop_event or threading.Event()
-        self._sweep_stale()
-        while not stop.is_set():
-            now = time.monotonic()
-            if now - self._last_stale_check >= 30:
-                self._last_stale_check = now
-                self._sweep_stale()
-            try:
-                result = self.run_once()
-            except Exception:  # noqa: BLE001 - never kill the worker loop
-                LOG.exception("worker loop error")
-                result = None
-            if result is None:
-                stop.wait(self.poll_interval_s)
+        log_event(
+            "worker.start",
+            message=f"worker {self.worker_id} started",
+            worker_id=self.worker_id,
+            poll_interval_s=self.poll_interval_s,
+        )
+        try:
+            self._sweep_stale()
+            while not stop.is_set():
+                now = time.monotonic()
+                if now - self._last_stale_check >= 30:
+                    self._last_stale_check = now
+                    self._sweep_stale()
+                try:
+                    result = self.run_once()
+                except Exception as exc:  # noqa: BLE001 - never kill the worker loop
+                    LOG.exception("worker loop error")
+                    log_event(
+                        "worker.error",
+                        level="error",
+                        message=f"worker loop error: {type(exc).__name__}",
+                        worker_id=self.worker_id,
+                        error_type=type(exc).__name__,
+                        error=str(exc),
+                    )
+                    result = None
+                if result is None:
+                    stop.wait(self.poll_interval_s)
+        finally:
+            log_event(
+                "worker.stop",
+                message=f"worker {self.worker_id} stopped",
+                worker_id=self.worker_id,
+            )
 
 
 def build_runtime(settings: Settings) -> tuple[sessionmaker[Session], TaskRepository, TaskQueue, SettingsService, RuntimeBackend]:
@@ -149,10 +192,20 @@ def build_runtime(settings: Settings) -> tuple[sessionmaker[Session], TaskReposi
     return session_factory, repository, queue, settings_service, backend
 
 
+def _register_service_secrets(settings_service: SettingsService) -> None:
+    """Best-effort registration of configured provider/cookie secrets for redaction."""
+
+    try:
+        set_redaction_secrets(settings_service.secret_values())
+    except Exception:  # noqa: BLE001 - missing/broken settings must not stop the worker
+        return None
+
+
 def maybe_start_embedded_worker(app: Any, settings: Settings) -> None:
     """Start a daemon worker thread with the FastAPI app (vidtrans serve)."""
 
     _, repository, queue, settings_service, backend = build_runtime(settings)
+    _register_service_secrets(settings_service)
     worker = WorkerLoop(
         settings=settings,
         repository=repository,
@@ -179,8 +232,9 @@ def maybe_start_embedded_worker(app: Any, settings: Settings) -> None:
 def run_worker_forever(settings: Settings) -> None:
     """Run a standalone worker process until interrupted."""
 
-    configure_logging(settings.log_level)
+    configure_logging(settings.log_level, data_dir=settings.data_dir)
     _, repository, queue, settings_service, backend = build_runtime(settings)
+    _register_service_secrets(settings_service)
     worker = WorkerLoop(
         settings=settings,
         repository=repository,

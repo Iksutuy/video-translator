@@ -1,0 +1,285 @@
+"""Environment status/preflight payload tests."""
+
+from __future__ import annotations
+
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vidtrans import cli
+from vidtrans.config import Settings
+from vidtrans.runtime import catalog, status
+from vidtrans.runtime.state import InstalledVersion, RuntimeState, save_state
+
+ASS_FILTERS = """Filters:
+ ... ass               V->V       Render ASS subtitles onto input video using the libass library.
+"""
+ENCODERS = """Encoders:
+ V..... libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10
+"""
+
+
+class FakeRunner:
+    """Answer version/list probes for environment status tests."""
+
+    def __init__(self, *, fail_ffprobe: bool = False) -> None:
+        self.fail_ffprobe = fail_ffprobe
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(args))
+        if args[1:] == ["--version"]:
+            return subprocess.CompletedProcess(args, 0, "2026.12.12\n", "")
+        if args[1:] == ["-version"]:
+            if self.fail_ffprobe and Path(args[0]).name.startswith("ffprobe"):
+                return subprocess.CompletedProcess(args, 1, "", "ffprobe broken")
+            return subprocess.CompletedProcess(args, 0, f"{Path(args[0]).name} version 6.1.1\n", "")
+        if args[1:] == ["-hide_banner", "-filters"]:
+            return subprocess.CompletedProcess(args, 0, ASS_FILTERS, "")
+        if args[1:] == ["-hide_banner", "-encoders"]:
+            return subprocess.CompletedProcess(args, 0, ENCODERS, "")
+        return subprocess.CompletedProcess(args, 1, "", "unexpected")
+
+
+def _report(*, optional_ok: bool = False) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "required_failures": [],
+        "warnings": [],
+        "checks": [
+            {
+                "name": "ffmpeg",
+                "label": "ffmpeg",
+                "ok": True,
+                "required": True,
+                "value": "6.1.1",
+                "detail": "",
+                "path": "/fake/ffmpeg",
+                "source": "env",
+            },
+            {
+                "name": "cuda",
+                "label": "CUDA",
+                "ok": optional_ok,
+                "required": False,
+                "value": optional_ok,
+                "detail": "" if optional_ok else "no cuda",
+                "path": None,
+                "source": "path" if optional_ok else "missing",
+            },
+        ],
+    }
+
+
+def _settings(tmp_path: Path) -> Settings:
+    return Settings(data_dir=tmp_path / "data", secret_key="test")
+
+
+def test_status_matches_contract_and_probes_resolved_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    fake_dir = tmp_path / "fake"
+    fake_dir.mkdir()
+    fake_ytdlp = fake_dir / "yt-dlp"
+    fake_ffmpeg = fake_dir / "ffmpeg"
+    fake_ffprobe = fake_dir / "ffprobe"
+    for fake_file in (fake_ytdlp, fake_ffmpeg, fake_ffprobe):
+        fake_file.write_text("fake")
+    env = {
+        "VIDTRANS_YTDLP": str(fake_ytdlp),
+        "VIDTRANS_FFMPEG": str(fake_ffmpeg),
+        "VIDTRANS_FFPROBE": str(fake_ffprobe),
+    }
+    captured: dict[str, Any] = {}
+
+    def fake_collect_checks(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        captured["settings"] = settings_arg
+        captured["kwargs"] = kwargs
+        return _report(optional_ok=False)
+
+    monkeypatch.setattr(cli, "collect_checks", fake_collect_checks)
+    runner = FakeRunner()
+
+    data = status.build_environment_status(settings, runner=runner, env=env)
+
+    assert set(data) == {"ok", "required_ok", "checked_at", "platform", "checks", "tools", "models"}
+    assert data["required_ok"] is True
+    assert data["ok"] is False  # optional CUDA check is reported as not ok
+    assert data["platform"] == catalog.platform_key()
+    datetime.fromisoformat(data["checked_at"])
+    assert captured["settings"] is settings
+    assert captured["kwargs"]["runner"] is runner
+    assert captured["kwargs"]["env"] == env
+    assert data["checks"] == _report()["checks"]
+
+    tools = {tool["id"]: tool for tool in data["tools"]}
+    assert list(tools) == ["yt-dlp", "ffmpeg"]
+    for tool in tools.values():
+        assert set(tool) == {
+            "id",
+            "label",
+            "description",
+            "notes",
+            "current",
+            "active_version",
+            "previous_version",
+            "installed",
+            "available",
+        }
+        assert set(tool["current"]) == {"version", "path", "source", "ok", "message"}
+        for item in tool["installed"]:
+            assert set(item) == {"version", "path", "size_bytes", "installed_at"}
+        for item in tool["available"]:
+            assert set(item) == {"version", "label", "size_bytes", "notes"}
+
+    ytdlp = tools["yt-dlp"]
+    assert ytdlp["current"] == {
+        "version": "2026.12.12",
+        "path": str(fake_ytdlp),
+        "source": "env",
+        "ok": True,
+        "message": "",
+    }
+    assert ytdlp["active_version"] is None
+    assert ytdlp["previous_version"] is None
+    assert ytdlp["installed"] == []
+    assert ytdlp["available"] == [
+        {
+            "version": "2026.12.12",
+            "label": "latest",
+            "size_bytes": catalog.release_size(
+                catalog.get_release("yt-dlp", "2026.12.12"), catalog.platform_key()
+            ),
+            "notes": catalog.get_release("yt-dlp", "2026.12.12").notes,
+        }
+    ]
+
+    ffmpeg = tools["ffmpeg"]
+    assert ffmpeg["current"]["version"] == "6.1.1"
+    assert ffmpeg["current"]["path"] == str(fake_ffmpeg)
+    assert ffmpeg["current"]["source"] == "env"
+    assert ffmpeg["current"]["ok"] is True
+    assert ffmpeg["available"][0]["version"] == "b6.1.1"
+    assert ffmpeg["available"][0]["size_bytes"] == catalog.release_size(
+        catalog.get_release("ffmpeg", "b6.1.1"), catalog.platform_key()
+    )
+
+    assert [entry["name"] for entry in data["models"]] == [
+        "tiny",
+        "base",
+        "small",
+        "medium",
+        "large-v3",
+    ]
+    assert any(call[-1] == "--version" and call[0] == str(fake_ytdlp) for call in runner.calls)
+    assert any(call[-1] == "-version" and call[0] == str(fake_ffprobe) for call in runner.calls)
+
+
+def test_status_ok_is_true_when_all_checks_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(
+        cli, "collect_checks", lambda settings_arg, **kwargs: _report(optional_ok=True)
+    )
+    data = status.build_environment_status(
+        settings,
+        runner=FakeRunner(),
+        env={
+            "VIDTRANS_YTDLP": "/fake/yt-dlp",
+            "VIDTRANS_FFMPEG": "/fake/ffmpeg",
+            "VIDTRANS_FFPROBE": "/fake/ffprobe",
+        },
+    )
+    assert data["ok"] is True
+    assert data["required_ok"] is True
+
+
+def test_status_reports_managed_state_and_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    managed_root = settings.data_path / "runtimes" / "yt-dlp" / "2026.12.12"
+    managed_root.mkdir(parents=True)
+    binary = managed_root / catalog.binary_name("yt-dlp", catalog.platform_key())
+    binary.write_bytes(b"binary")
+    old_root = settings.data_path / "runtimes" / "yt-dlp" / "2026.11.11"
+    old_root.mkdir(parents=True)
+    (old_root / catalog.binary_name("yt-dlp", catalog.platform_key())).write_bytes(b"old")
+    state = RuntimeState()
+    tool = state.for_tool("yt-dlp")
+    tool.active = "2026.12.12"
+    tool.previous = "2026.11.11"
+    tool.installed["2026.12.12"] = InstalledVersion(
+        "2026.12.12", "2026-12-28T00:00:00+00:00", 6
+    )
+    tool.installed["2026.11.11"] = InstalledVersion(
+        "2026.11.11", "2026-11-11T00:00:00+00:00", 3
+    )
+    save_state(settings.data_path, state)
+    monkeypatch.setattr(
+        cli, "collect_checks", lambda settings_arg, **kwargs: _report(optional_ok=True)
+    )
+    monkeypatch.setattr(status, "resolve_ffmpeg", lambda *a, **k: _missing("ffmpeg"))
+    monkeypatch.setattr(status, "resolve_ffprobe", lambda *a, **k: _missing("ffprobe"))
+
+    data = status.build_environment_status(settings, runner=FakeRunner(), env={})
+
+    tools = {tool_item["id"]: tool_item for tool_item in data["tools"]}
+    ytdlp = tools["yt-dlp"]
+    assert ytdlp["current"]["source"] == "managed"
+    assert ytdlp["current"]["path"] == str(binary)
+    assert ytdlp["current"]["ok"] is True
+    assert ytdlp["active_version"] == "2026.12.12"
+    assert ytdlp["previous_version"] == "2026.11.11"
+    assert [item["version"] for item in ytdlp["installed"]] == ["2026.11.11", "2026.12.12"]
+    assert ytdlp["installed"][1]["path"] == str(managed_root)
+    assert ytdlp["installed"][1]["size_bytes"] == 6
+    assert ytdlp["installed"][1]["installed_at"] == "2026-12-28T00:00:00+00:00"
+
+    ffmpeg = tools["ffmpeg"]
+    assert ffmpeg["current"]["source"] == "missing"
+    assert ffmpeg["current"]["ok"] is False
+    assert ffmpeg["current"]["message"]
+    assert ffmpeg["available"][0]["version"] == "b6.1.1"
+
+
+def test_status_ffmpeg_current_fails_when_ffprobe_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(
+        cli, "collect_checks", lambda settings_arg, **kwargs: _report(optional_ok=True)
+    )
+    # Use fake binaries through env so resolution succeeds; FakeRunner fails ffprobe.
+    fake_dir = tmp_path / "fake"
+    fake_dir.mkdir()
+    fake_files = {}
+    for name in ("yt-dlp", "ffmpeg", "ffprobe"):
+        path = fake_dir / name
+        path.write_text("fake")
+        fake_files[name] = str(path)
+    data = status.build_environment_status(
+        settings,
+        runner=FakeRunner(fail_ffprobe=True),
+        env={
+            "VIDTRANS_YTDLP": fake_files["yt-dlp"],
+            "VIDTRANS_FFMPEG": fake_files["ffmpeg"],
+            "VIDTRANS_FFPROBE": fake_files["ffprobe"],
+        },
+    )
+    ffmpeg = {tool["id"]: tool for tool in data["tools"]}["ffmpeg"]
+    assert ffmpeg["current"]["ok"] is False
+    assert "ffprobe" in ffmpeg["current"]["message"]
+
+
+def _missing(tool: str) -> Any:
+    from vidtrans.runtime.resolver import ResolvedTool
+
+    return ResolvedTool(
+        tool=tool, source="missing", path=None, command=(), ok=False, message=f"{tool} not found"
+    )

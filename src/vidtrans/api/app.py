@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 
 from vidtrans import __version__
 from vidtrans.api.deps import MAX_CONCURRENT_PROBES
-from vidtrans.api.routers import media, system, tasks
+from vidtrans.api.middleware import install_request_logging
+from vidtrans.api.routers import diagnostics, environment, media, system, tasks
 from vidtrans.api.routers import settings as settings_router
 from vidtrans.config import Settings, load_settings
 from vidtrans.domain.errors import (
@@ -29,7 +31,7 @@ from vidtrans.infra.migrate import run_migrations
 from vidtrans.infra.queue import TaskQueue
 from vidtrans.infra.repository import CacheRepository, SettingsRepository, TaskRepository
 from vidtrans.infra.secrets import SecretStore
-from vidtrans.logging import configure_logging, redact_text
+from vidtrans.logging import configure_logging, redact_text, set_redaction_secrets
 from vidtrans.pipeline.runtime import RuntimeBackend
 from vidtrans.services.settings_service import SettingsService
 
@@ -73,7 +75,7 @@ def create_app(
 
     settings = settings or load_settings()
     settings.ensure_dirs()
-    configure_logging(settings.log_level)
+    configure_logging(settings.log_level, data_dir=settings.data_path)
     run_migrations(settings)
     engine = engine_from_settings(settings)
     session_factory = make_session_factory(engine)
@@ -82,6 +84,9 @@ def create_app(
     secret_store = SecretStore.from_settings(settings)
     settings_repository = SettingsRepository(session_factory, secret_store)
     settings_service = SettingsService(settings_repository, settings)
+    with suppress(Exception):
+        # Logging redaction must never block startup.
+        set_redaction_secrets(settings_service.secret_values())
     cache = CacheRepository(session_factory)
     backend = providers if providers is not None else RuntimeBackend(
         settings, settings_service, cache, client_factory=client_factory
@@ -93,6 +98,7 @@ def create_app(
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
+    install_request_logging(app)
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = session_factory
@@ -111,6 +117,8 @@ def create_app(
     app.include_router(tasks.router)
     app.include_router(settings_router.router)
     app.include_router(media.router)
+    app.include_router(environment.router)
+    app.include_router(diagnostics.router)
 
     @app.exception_handler(VidtransError)
     async def handle_vidtrans_error(request: Request, exc: VidtransError) -> JSONResponse:
