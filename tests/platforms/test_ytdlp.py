@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -94,6 +95,83 @@ def test_choose_caption_falls_back_to_auto() -> None:
     assert choose_caption(info, "fr", "auto") == SubtitleChoice("auto", "fr")
     assert choose_caption(info, "de", "auto") is None
 
+
+def test_choose_caption_matches_region_language_to_base_subtitle() -> None:
+    """YouTube reports language=en-US while the caption tracks are keyed en."""
+
+    info = VideoInfo(
+        platform="youtube",
+        url="https://www.youtube.com/watch?v=-73zNp2pGyY",
+        title="x",
+        duration_s=1,
+        thumbnail_url=None,
+        source_language="en-US",
+        manual_subtitles={"en": []},
+        automatic_captions={"en": [], "ab": []},
+    )
+    assert choose_caption(info, None, "auto") == SubtitleChoice("manual", "en")
+    assert choose_caption(info, "en-US", "auto") == SubtitleChoice("manual", "en")
+    assert choose_caption(info, "en-US", "captions") == SubtitleChoice("manual", "en")
+
+def test_choose_caption_region_language_matches_auto_variant() -> None:
+    info = VideoInfo(
+        platform="youtube",
+        url="https://www.youtube.com/watch?v=-73zNp2pGyY",
+        title="x",
+        duration_s=1,
+        thumbnail_url=None,
+        source_language="en-US",
+        manual_subtitles={},
+        automatic_captions={"en-orig": [], "en": [], "fr": []},
+    )
+    assert choose_caption(info, None, "auto") == SubtitleChoice("auto", "en")
+
+def test_choose_caption_normalizes_hebrew_alias_and_underscore_keys() -> None:
+    info = VideoInfo(
+        platform="youtube",
+        url="https://www.youtube.com/watch?v=wrF0cV2Lyi4",
+        title="x",
+        duration_s=1,
+        thumbnail_url=None,
+        source_language="iw",
+        manual_subtitles={"iw": []},
+        automatic_captions={"iw": [], "iw-orig": []},
+    )
+    assert choose_caption(info, "he", "auto") == SubtitleChoice("manual", "iw")
+    underscore = dataclasses.replace(
+        info, manual_subtitles={"he_IL": []}, automatic_captions={}
+    )
+    assert choose_caption(underscore, "he_IL", "captions") == SubtitleChoice(
+        "manual", "he_IL"
+    )
+
+def test_choose_caption_prefers_chinese_script_tag_over_generic_zh() -> None:
+    info = VideoInfo(
+        platform="youtube",
+        url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        title="x",
+        duration_s=1,
+        thumbnail_url=None,
+        source_language="zh-TW",
+        manual_subtitles={"zh": [], "zh-Hans": [], "zh-Hant": []},
+        automatic_captions={},
+    )
+    assert choose_caption(info, "zh-TW", "auto") == SubtitleChoice("manual", "zh-Hant")
+    assert choose_caption(info, "zh-Hans-CN", "auto") == SubtitleChoice("manual", "zh-Hans")
+
+def test_choose_caption_region_language_does_not_cross_languages() -> None:
+    info = VideoInfo(
+        platform="youtube",
+        url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        title="x",
+        duration_s=1,
+        thumbnail_url=None,
+        source_language="en-US",
+        manual_subtitles={},
+        automatic_captions={"fr": [], "de": []},
+    )
+    assert choose_caption(info, "de-DE", "auto") == SubtitleChoice("auto", "de")
+    assert choose_caption(info, "ja-JP", "auto") is None
 
 def test_download_command_and_outputs(tmp_path: Path) -> None:
     target = tmp_path / "work"

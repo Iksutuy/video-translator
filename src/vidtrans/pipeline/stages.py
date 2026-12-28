@@ -141,7 +141,16 @@ def stage_download(ctx: PipelineContext, backend: PipelineBackend) -> StageResul
         choice = choose_caption(info, ctx.options.source_language, ctx.options.subtitle_source)
         if ctx.options.subtitle_source == "captions" and choice is None:
             raise ValidationError("没有找到可用的平台字幕，请改用自动 ASR")
-        ctx.log.info(f"选择字幕: {choice.kind if choice else '无'} {choice.language if choice else ''}")
+        if choice is None:
+            if ctx.options.subtitle_source == "asr":
+                ctx.log.info("字幕来源为强制 ASR，跳过平台字幕")
+            else:
+                ctx.log.info("未检测到可用平台字幕，将使用 ASR")
+        else:
+            kind_label = "人工字幕" if choice.kind == "manual" else "自动字幕"
+            ctx.log.info(
+                f"检测到平台{kind_label} {choice.language}，将下载并优先跳过 ASR"
+            )
         result = backend.download(
             ctx.task.source_url,
             ctx.options,
@@ -225,6 +234,8 @@ def stage_source(ctx: PipelineContext, backend: PipelineBackend, manifest: Artif
     elif ctx.options.subtitle_source == "captions":
         raise ValidationError("没有找到可用的平台字幕，请改用 ASR")
 
+    if cues:
+        ctx.log.info(f"使用平台字幕 {len(cues)} 条，跳过 ASR 阶段")
     if not cues:
         source_kind = "asr"
         audio_path = ctx.workdir / "audio.mp3"

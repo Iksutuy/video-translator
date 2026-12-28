@@ -82,18 +82,68 @@ class SubtitleChoice:
     language: str
 
 
+_LANGUAGE_ALIASES = {
+    "he": "iw",
+    "iw": "he",
+    "id": "in",
+    "in": "id",
+    "nb": "no",
+    "no": "nb",
+}
+
+def _language_candidates(code: str) -> list[str]:
+    """Return ordered match candidates for a possibly regional language code.
+
+    yt-dlp reports e.g. YouTube's ``language`` as ``en-US`` while the manual
+    and automatic caption maps use ``en``.  Prefer the exact region tag, then
+    the ASR/base code, then the primary language; Chinese region/script tags
+    prefer the matching script variant (``zh-Hans``/``zh-Hant``), and legacy
+    language aliases (``he``/``iw``, ``id``/``in``, ``nb``/``no``) are tried.
+    """
+
+    normalized = code.strip().replace("_", "-")
+    if not normalized:
+        return []
+    parts = normalized.split("-")
+    base = parts[0] if parts else normalized
+    lower_parts = {part.lower() for part in parts[1:]}
+    raw: list[str | None] = [normalized]
+    if base.lower() == "zh":
+        if "hant" in lower_parts or lower_parts & {"tw", "hk", "mo"}:
+            raw.append("zh-Hant")
+        elif "hans" in lower_parts or lower_parts & {"cn", "sg"}:
+            raw.append("zh-Hans")
+    raw.append(asr_language_code(normalized))
+    raw.append(base)
+    raw.append(_LANGUAGE_ALIASES.get(base.lower()))
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not item:
+            continue
+        lowered = item.lower()
+        if lowered not in seen:
+            seen.add(lowered)
+            candidates.append(item)
+    return candidates
+
 def _matching_language(keys: list[str], code: str) -> str | None:
-    asr = asr_language_code(code) or code
-    candidates = [code, asr]
+    """Match a language/region code against caption track keys."""
+
+    if not keys:
+        return None
+    candidates = _language_candidates(code)
+    normalized_keys = {key.replace("_", "-").lower(): key for key in keys}
     for candidate in candidates:
-        if candidate in keys:
-            return candidate
+        exact = normalized_keys.get(candidate.lower())
+        if exact is not None:
+            return exact
     for candidate in candidates:
+        prefix = candidate.lower() + "-"
         for key in keys:
-            if key.lower().startswith(candidate.lower() + "-"):
+            if key.replace("_", "-").lower().startswith(prefix):
                 return key
     return None
-
 
 def _choose_from(
     mapping: dict[str, Any], preferred: str | None, *, automatic: bool

@@ -172,7 +172,7 @@ def options_response(app) -> dict[str, Any]:
         "languages": language_options(),
         "defaults": TaskOptions().model_dump(mode="json"),
         "subtitle_sources": [
-            {"value": "auto", "label": "自动（人工字幕 → 自动字幕 → ASR）", "description": "最省心，优先使用平台字幕"},
+            {"value": "auto", "label": "自动（人工字幕 → 自动字幕 → ASR）", "description": "优先下载平台自带字幕并跳过 ASR；无字幕时才使用 ASR"},
             {"value": "captions", "label": "仅平台字幕", "description": "没有字幕时任务失败"},
             {"value": "asr", "label": "强制 ASR", "description": "忽略平台字幕，按 ASR 选择识别"},
         ],
