@@ -6,8 +6,9 @@ hop (no cookies) and every hop is validated again.
 
 Source URLs whose host is in the exact platform allowlist, and thumbnail URLs
 on the platform image CDN allowlist, use a narrow trusted-host address policy:
-public addresses and the Clash/Surge fake-IP range (198.18.0.0/15) are
-accepted; RFC1918, CGNAT and IPv6 ULA addresses are accepted only when a proxy
+public addresses and the Clash/Surge/sing-box fake-IP ranges
+(198.18.0.0/15 and fc00::/18) are accepted; RFC1918, CGNAT and other IPv6 ULA
+addresses are accepted only when a proxy
 environment variable matching the URL scheme (HTTPS_PROXY/ALL_PROXY for https,
 HTTP_PROXY/ALL_PROXY for http) is configured and not bypassed by NO_PROXY;
 loopback, link-local, multicast, unspecified, reserved and invalid addresses
@@ -31,6 +32,10 @@ Resolver = Callable[[str], list[str]]
 TRUSTED_THUMBNAIL_HOST_SUFFIXES: tuple[str, ...] = ("ytimg.com", "hdslb.com")
 
 _FAKE_IP_NETWORK = ipaddress.IPv4Network("198.18.0.0/15")
+# Standard IPv6 fake-IP pool used by Clash/Mihomo, sing-box and Surge TUN
+# configurations (the IPv6 counterpart of 198.18.0.0/15).  Other ULA ranges
+# (fd00::/8 and the rest of fc00::/7) still require a proxy environment.
+_FAKE_IP_NETWORK_V6 = ipaddress.IPv6Network("fc00::/18")
 _PROXY_PRIVATE_V4_NETWORKS = (
     ipaddress.IPv4Network("10.0.0.0/8"),
     ipaddress.IPv4Network("172.16.0.0/12"),
@@ -118,9 +123,10 @@ def _is_dangerous_address(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> 
 def _address_allowed_for_trusted_host(address: str, *, proxy_configured: bool) -> bool:
     """Return whether a trusted platform host may resolve to this address.
 
-    Public addresses and the fake-IP range are accepted. RFC1918, CGNAT and
-    IPv6 ULA addresses are accepted only when a proxy environment is set.
-    Dangerous, invalid and all other non-public ranges are rejected.
+    Public addresses and the IPv4/IPv6 fake-IP ranges are accepted. RFC1918,
+    CGNAT and other IPv6 ULA addresses are accepted only when a proxy
+    environment is set. Dangerous, invalid and all other non-public ranges are
+    rejected.
     """
 
     try:
@@ -138,6 +144,8 @@ def _address_allowed_for_trusted_host(address: str, *, proxy_configured: bool) -
             proxy_configured
             and any(ip in network for network in _PROXY_PRIVATE_V4_NETWORKS)
         )
+    if ip in _FAKE_IP_NETWORK_V6:
+        return True
     return bool(
         proxy_configured and any(ip in network for network in _PROXY_PRIVATE_V6_NETWORKS)
     )
@@ -264,11 +272,11 @@ def _assert_trusted_host(
         hint = (
             "未检测到适用于当前协议的代理（HTTPS 需 HTTPS_PROXY/ALL_PROXY，"
             "HTTP 需 HTTP_PROXY/ALL_PROXY，且未被 NO_PROXY 排除）；"
-            "内网/CGNAT/ULA 仅在有代理时放行（无代理/TUN 路由时仍可能网络失败）"
+            "除 IPv4/IPv6 fake-IP 段外的内网/CGNAT/ULA 仅在有代理时放行（无代理/TUN 路由时仍可能网络失败）"
         )
     raise SSRFError(
         f"域名 {host} 解析到不允许的地址 {rejected_text}"
-        f"（环回/链路本地/保留地址始终拒绝）；{hint}"
+        f"（IPv4/IPv6 fake-IP 段已放行；回环/链路本地/保留地址始终拒绝）；{hint}"
     )
 
 

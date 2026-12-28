@@ -47,9 +47,19 @@ def test_assert_public_url_accepts_public_https_url() -> None:
 
 
 @pytest.mark.parametrize("url", _THUMBNAIL_URLS)
-@pytest.mark.parametrize("address", ["198.18.0.1", "198.19.255.254", "8.8.8.8"])
+@pytest.mark.parametrize(
+    "address",
+    ["198.18.0.1", "198.19.255.254", "8.8.8.8", "fc00::1", "fc00::98"],
+)
 def test_thumbnail_cdn_allows_public_and_fake_ip(url: str, address: str) -> None:
     assert_public_url(url, resolver=lambda _host: [address])
+
+@pytest.mark.parametrize("address", ["fc00:4000::1", "fd00:1234::1"])
+def test_thumbnail_cdn_rejects_ula_outside_fake_ip_range(address: str) -> None:
+    with pytest.raises(SSRFError):
+        assert_public_url(
+            _THUMBNAIL_URLS[0], resolver=lambda _host: [address]
+        )
 
 
 @pytest.mark.parametrize("url", _THUMBNAIL_URLS)

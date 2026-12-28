@@ -111,7 +111,8 @@ _PRIVATE_ADDRESSES = [
     "100.64.0.1",
     "100.127.255.254",
     "fd00::1",
-    "fc00::1",
+    "fc00:4000::1",
+    "fd00:1234::1",
     "::ffff:10.0.0.8",
 ]
 
@@ -165,6 +166,22 @@ def test_fake_ip_allowed_for_trusted_source_hosts(
     result = resolve_allowed_url(url, client=FakeClient({}), resolver=lambda _host: [address])
     assert result == expected
 
+
+@pytest.mark.parametrize(
+    "address",
+    ["fc00::1", "fc00::98", "fc00:3fff:ffff:ffff:ffff:ffff:ffff:ffff"],
+)
+def test_ipv6_fake_ip_allowed_for_trusted_source_host(address: str) -> None:
+    result = resolve_allowed_url(
+        _WATCH_URL, client=FakeClient({}), resolver=lambda _host: [address]
+    )
+    assert result == _WATCH_URL
+
+@pytest.mark.parametrize("address", ["fc00:4000::1", "fd00:1234::1"])
+def test_ipv6_ula_outside_fake_ip_range_rejected_without_proxy(address: str) -> None:
+    with pytest.raises(SSRFError) as excinfo:
+        resolve_allowed_url(_WATCH_URL, client=FakeClient({}), resolver=lambda _host: [address])
+    assert address in str(excinfo.value)
 
 def test_ipv4_mapped_fake_ip_allowed_for_trusted_source_host() -> None:
     result = resolve_allowed_url(

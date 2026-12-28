@@ -1,6 +1,6 @@
 # Video Translator
 
-> **状态（2026-12-28）：0.5.0 已发布（启动预检加速、一键环境修复与受管 CJK 字体、百炼原生模型列表、YouTube fake-IP/代理兼容、运行时版本安装去重）；三平台构建、解包校验与 GitHub Release 全部成功：[Release v0.5.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.5.0) / [run](https://github.com/Iksutuy/video-translator/actions/runs/52244047426)。0.4.0 已发布（本地 X-ASR / SenseVoice / Qwen3-ASR 模型、任务级本地模型选择、推理线程与并发加固）：[Release v0.4.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.4.0)。Windows/macOS 安装包仍需目标机器人工安装验证；真实百炼/火山/DeepSeek Key、原生语音接口、Cookie、代理/DNS 实际连通、GPU 与桌面实机验收仍待完成。**
+> **状态（2026-12-28）：0.5.1 修复中（IPv6 fake-IP `fc00::/18` 兼容，修复 YouTube 在 TUN 代理下解析到 `fc00::98` 被 SSRF 拒绝）；公开最新 0.5.0：[Release v0.5.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.5.0)（启动预检加速、一键环境修复与受管 CJK 字体、百炼原生模型列表、YouTube IPv4 fake-IP/代理兼容、运行时版本安装去重）。Windows/macOS 安装包仍需目标机器人工安装验证；真实百炼/火山/DeepSeek Key、代理/DNS 实际连通、GPU 与桌面实机验收仍待完成。**
 
 把 YouTube / 哔哩哔哩链接变成带字幕的视频：
 
@@ -17,7 +17,7 @@
 - **TTS 配音（默认关闭）**：OpenAI 兼容 `/audio/speech` 或百炼/火山原生接口；支持 `replace` 替换原声 / `mix` 混合原声；按 cue 边界分块，`atempo` 限速、重叠警告与元数据。开启但未配置时在 prepare 阶段失败。
 - **运行环境管理与一键修复**：启动预检 yt-dlp/ffmpeg/ffprobe/libass/libx264/字体/数据目录/磁盘/内存与可选 CPU 信息；环境检查区分“不适用/可修复/手动处理”，设置页支持一键补全必需环境与逐项修复（受管 yt-dlp、ffmpeg+ffprobe、受管 Noto Sans CJK SC 字体、数据目录），并可下载、启用、回滚、删除受管工具与本地 ASR 模型；固定 SHA-256 校验、原子安装与白名单主机；硬字幕自动使用受管字体目录。预检结果带 30 秒缓存与强制刷新，探测去重/并行并读取内建 yt-dlp 元数据版本。
 - **百炼模型发现**：百炼云 ASR/TTS 接入原生 `GET /api/v1/models`（Workspace 根地址、分页、模态过滤）；模型列表与预设回退均给出明确原因；LLM 兼容 `/models` 行为保留。
-- **网络兼容**：YouTube/Bilibili 固定平台白名单支持代理 fake-IP（`198.18.0.0/15`）；RFC1918/CGNAT/ULA 仅在代理环境下放行；loopback/link-local/metadata 等仍严格拒绝；平台图片 CDN 最小白名单。
+- **网络兼容**：YouTube/Bilibili 固定平台白名单支持 IPv4/IPv6 代理 fake-IP（`198.18.0.0/15`、`fc00::/18`）；RFC1918/CGNAT/其他 ULA 仅在匹配协议的代理环境下放行；loopback/link-local/metadata 等仍严格拒绝；平台图片 CDN 最小白名单。
 - **本地 ASR 模型**：除 faster-whisper（tiny / base / small / medium / large-v3 / large-v3-turbo）外，新增 **X-ASR-zh-en**（中英带标点，token 时间戳）、**SenseVoice-Small**（中英日韩粤）与 **Qwen3-ASR-0.6B**（约 52 语言/中文方言），后三者通过 sherpa-onnx 在 CPU 本地推理、无需 PyTorch；设置页可选默认模型，任务「高级选项」在本地 ASR 模式下可按任务覆盖；SenseVoice / Qwen3 的时间轴按固定分片近似并显式警告。
 - **线程与并发协调**：`local_asr.cpu_threads`（0–64，Whisper `cpu_threads` / sherpa `num_threads` 共用）；模型下载、删除与推理使用跨进程文件锁和模型租约，正在使用的模型禁止删除/更新，下载/更新中的模型禁止任务加载；运行环境状态操作加跨进程锁；仍保持单 worker 串行任务模型。
 - **可观测性**：每个 HTTP 请求带 `X-Request-ID` 并记录到 JSONL；任务/阶段/worker/provider/环境/设置操作均结构化插桩；`logs/app.jsonl` 轮转、设置页查看与下载、密钥/Cookie/签名 URL 自动脱敏。

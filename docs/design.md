@@ -20,7 +20,7 @@ YouTube / 哔哩哔哩链接
 ```
 
 - **跨平台**：Windows / macOS / Linux 原生运行（Python + 浏览器），Docker Compose 作为可选的服务器 / NAS 部署方式。
-- **云优先**：ASR/VTT 生成、字幕翻译、TTS 默认调用云平台；本地模型是可选加速 / 离线方案。百炼云 ASR/TTS 的模型目录通过原生 `/api/v1/models` 按模态发现；平台白名单网络请求对代理 fake-IP 做窄范围兼容，危险地址仍拒绝。
+- **云优先**：ASR/VTT 生成、字幕翻译、TTS 默认调用云平台；本地模型是可选加速 / 离线方案。百炼云 ASR/TTS 的模型目录通过原生 `/api/v1/models` 按模态发现；平台白名单网络请求对 IPv4/IPv6 代理 fake-IP（`198.18.0.0/15`、`fc00::/18`）做窄范围兼容，其他内网/ULA 需匹配协议的代理环境变量，危险地址仍拒绝。
 - **本地 GPU 可选**：有 NVIDIA CUDA 时可加速 faster-whisper；ffmpeg 在 MVP 中自动选择 NVENC（`h264_nvenc`）或 VideoToolbox（`h264_videotoolbox`），失败则显式回退 `libx264`；QSV / AMF / VAAPI 放入后续路线。没有 GPU 时自动使用云 ASR + CPU 编码。
 - **环境修复与预检缓存**：环境状态由 `runtime.status` 以 30 秒有界缓存 + single-flight 提供，`?refresh=1`/`?force=1` 强制刷新；检查携带 `applicable` 与受控 `repair` 元数据，`POST /environment/repair` 仅安装/启用目录中的固定工具、受管字体或创建数据目录，硬件项返回手动说明。硬字幕使用受管字体目录 `fontsdir`。
 - **本地 ASR 多家族**：faster-whisper（Whisper 固定快照，可用 CUDA）与 sherpa-onnx（X-ASR、SenseVoice、Qwen3-ASR，CPU）共用 `vidtrans.runtime.catalog` 目录；`AsrService` 按模型类型选择 provider，任务可在本地模式下用 `asr_model` 覆盖设置默认；`local_asr.cpu_threads` 统一控制推理线程。模型下载/删除/推理通过 `<data>/models/.locks/` 跨进程锁与模型租约协调，推理期间禁止删除/更新；运行环境状态操作使用独立跨进程锁。
@@ -454,9 +454,9 @@ OptionsResponse:
 - **会话**：签名会话 Cookie `vidtrans_session`，HttpOnly、SameSite=Lax、HTTPS 时 Secure；登录接口限速；状态变更请求校验 `Origin` / `Referer` 同源（CSRF 防护）；SSE 与产物下载同样要求登录 Cookie。认证关闭且 `ALLOW_INSECURE_BIND` 时只允许本机访问；代理认证模式由反向代理负责登录，应用只接受本机代理来源。
 - **密钥 / Cookie**：Fernet 加密；API 只返回掩码；日志脱敏；Cookie 临时文件 0600（Windows 最佳努力）并删除。
 - **SSRF**：
-  - 输入 URL 只允许 http(s) 与域名白名单；拒绝内网 IP 字面量、链路本地、唯一本地地址、回环、未指定地址、IPv6-mapped 地址与含凭据 URL。
+  - 输入 URL 只允许 http(s) 与平台域名白名单；拒绝 IP 字面量、含凭据 URL、非标准端口与非法路径。
   - 对 `b23.tv` / `youtu.be` 等短链，在交给 yt-dlp 前用独立 HTTP 客户端**逐跳**解析重定向（最多 5 跳，不发送 Cookie），每一跳校验目标 host 与 DNS 解析结果；任意一跳不合法直接拒绝。
-  - DNS 解析结果必须全部是公网单播地址（拒绝 loopback / private / link-local / multicast / metadata 网段）；对解析结果校验，不能只检查 host 字符串。
+  - 任意主机保持严格公网单播校验；平台白名单主机与平台图片 CDN（`*.ytimg.com`、`*.hdslb.com`）采用窄范围可信策略：公网 + IPv4/IPv6 fake-IP（`198.18.0.0/15`、`fc00::/18`）放行；RFC1918/CGNAT/其他 ULA 仅在存在匹配当前 URL 协议的代理环境变量且未被 `NO_PROXY` 排除时放行；loopback、link-local、云 metadata、multicast、unspecified、reserved 始终拒绝。所有解析地址都要通过校验，不能只检查 host 字符串。
   - 缩略图代理复用同一校验函数，限制大小、超时、无凭据；不跟随到未校验的地址。
   - 残余风险：预检 DNS 与 yt-dlp 再次解析之间存在 DNS rebinding / TOCTOU 窗口；本机单用户场景接受此风险，文档明示。进一步收紧需固定解析结果或出站代理，进入后续路线。
 - **命令注入**：所有外部进程参数数组、`shell=False`；用户输入不进入过滤器字符串；ASS / ffmpeg 使用工作目录内固定相对文件名。

@@ -110,8 +110,8 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 
 ### 3.7 YouTube / 代理与 DNS
 
-- 平台白名单（YouTube / Bilibili / 短链）允许代理 fake-IP（`198.18.0.0/15`）解析；RFC1918/CGNAT/ULA 仅在检测到 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 时放行；loopback、link-local/云 metadata、multicast 等仍拒绝。
-- 如果 `www.youtube.com` 被 DNS 污染为 `127.0.0.1/0.0.0.0`，应用仍会拒绝并提示解析地址；请修改 DNS/代理或使用 TUN 模式。无代理/TUN 时即使绕过校验也可能无法实际连通。
+- 平台白名单（YouTube / Bilibili / 短链）与平台图片 CDN 允许代理 fake-IP 解析：IPv4 `198.18.0.0/15`、IPv6 `fc00::/18`（Clash/Mihomo、sing-box、Surge TUN 常用默认段）；RFC1918/CGNAT/其他 IPv6 ULA 仅在检测到与当前 URL 协议匹配的 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 且未被 `NO_PROXY` 排除时放行；loopback、link-local/云 metadata、multicast 等仍拒绝。
+- 如果 `www.youtube.com` 被 DNS 污染为 `127.0.0.1/0.0.0.0` 或不在 fake-IP 段的 ULA，应用仍会拒绝并提示解析地址；请修改 DNS/代理或使用 TUN 模式。若使用自定义 IPv6 fake-IP 段（非 `fc00::/18`），可设置与协议匹配的代理环境变量。无代理/TUN 时即使绕过校验也可能无法实际连通。
 - 缩略图仅对平台图片 CDN（`*.ytimg.com`、`*.hdslb.com`）应用同样规则，其他主机保持严格公网校验。
 
 ### 3.7 上传
