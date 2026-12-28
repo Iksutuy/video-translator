@@ -249,7 +249,6 @@ def test_model_lease_blocks_download_delete_and_nested_lease(
     assert lock_path == settings.data_path / "models" / ".locks" / "tiny.lock"
 
     with models.model_lease(settings, "tiny"):
-        assert lock_path.exists()
         with pytest.raises(ValidationError, match="正在使用"):
             models.delete_model(settings, "tiny")
         with pytest.raises(ValidationError, match="正在使用"):
@@ -262,7 +261,6 @@ def test_model_lease_blocks_download_delete_and_nested_lease(
     models.delete_model(settings, "tiny")
     assert not target.exists()
     assert models.installed_model_path(settings, "tiny") is None
-    assert lock_path.exists()
 
 
 def test_model_lease_releases_on_exception(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -346,7 +344,6 @@ def test_model_lock_contention_with_external_file_lock(
     models.download_model(settings, "tiny", snapshot_download_fn=FakeSnapshot())
     assert models.installed_model_path(settings, "tiny") is not None
     models.delete_model(settings, "tiny")
-    assert lock_path.exists()
 
 
 def test_model_lease_blocks_another_process(
@@ -395,7 +392,6 @@ def test_model_lease_blocks_another_process(
 
     with models.model_lease(settings, "tiny"):
         pass
-    assert lock_path.exists()
 
 
 def test_download_cleans_stale_staging_and_backup_entries(

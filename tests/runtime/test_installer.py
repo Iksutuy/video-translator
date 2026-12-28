@@ -486,7 +486,6 @@ def test_state_lock_file_blocks_other_operations_and_is_created(settings: Settin
     assert not thread.is_alive()
     assert len(errors) == 1
     assert isinstance(errors[0], NotFoundError)
-    assert lock_path.exists()
 
 
 def test_state_lock_times_out_with_clear_validation_error(

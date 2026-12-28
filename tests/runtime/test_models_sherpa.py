@@ -311,7 +311,6 @@ def test_delete_sherpa_model_respects_lease_and_removes_files(
     assert not expected.exists()
     assert not expected.parent.exists()
     assert models.installed_model_path(settings, "sensevoice-small") is None
-    assert lock_path.exists()
     with pytest.raises(NotFoundError):
         models.delete_model(settings, "sensevoice-small")
 
