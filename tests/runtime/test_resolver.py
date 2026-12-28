@@ -10,8 +10,13 @@ from typing import Any
 import pytest
 
 from vidtrans.config import Settings
-from vidtrans.runtime import resolver
+from vidtrans.runtime import catalog, resolver
 from vidtrans.runtime.state import InstalledVersion, RuntimeState, save_state
+
+PLATFORM = catalog.platform_key()
+FFMPEG_BIN = catalog.binary_name("ffmpeg", PLATFORM)
+FFPROBE_BIN = catalog.binary_name("ffprobe", PLATFORM)
+YTDLP_BIN = catalog.binary_name("yt-dlp", PLATFORM)
 
 ASS_FILTERS = """Filters:
  ... ass               V->V       Render ASS subtitles onto input video using the libass library.
@@ -103,10 +108,10 @@ def test_ffmpeg_precedence_env_then_managed_then_bundled_then_path(
     isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = _settings(isolated, ffmpeg_bin="/config/ffmpeg")
-    managed = _touch(settings.data_path / "runtimes" / "ffmpeg" / "b6.1.1" / "ffmpeg")
+    managed = _touch(settings.data_path / "runtimes" / "ffmpeg" / "b6.1.1" / FFMPEG_BIN)
     _activate(settings.data_path, "ffmpeg", "b6.1.1")
     bundle = isolated / "bundle"
-    _touch(bundle / "ffmpeg")
+    _touch(bundle / FFMPEG_BIN)
     monkeypatch.setattr(resolver.shutil, "which", lambda name: f"/usr/bin/{name}")
 
     by_env = resolver.resolve_ffmpeg(
@@ -132,7 +137,7 @@ def test_ffmpeg_precedence_env_then_managed_then_bundled_then_path(
 
     empty_state = RuntimeState()
     by_bundled = resolver.resolve_ffmpeg(no_config, env={}, state=empty_state)
-    assert (by_bundled.source, by_bundled.path) == ("bundled", str(bundle / "ffmpeg"))
+    assert (by_bundled.source, by_bundled.path) == ("bundled", str(bundle / FFMPEG_BIN))
 
     no_bundle = _settings(isolated)
     by_path = resolver.resolve_ffmpeg(no_bundle, env={}, state=empty_state)
@@ -144,14 +149,14 @@ def test_bundled_dir_env_and_resources_layout(
 ) -> None:
     settings = _settings(isolated)
     resources = isolated / "resources"
-    binary = _touch(resources / "ffmpeg" / "ffmpeg")
+    binary = _touch(resources / "ffmpeg" / FFMPEG_BIN)
     by_env = resolver.resolve_ffmpeg(
         settings, env={"VIDTRANS_BUNDLED_DIR": str(resources)}, state=RuntimeState()
     )
     assert (by_env.source, by_env.path) == ("bundled", str(binary))
 
     direct = isolated / "flat"
-    flat = _touch(direct / "ffmpeg")
+    flat = _touch(direct / FFMPEG_BIN)
     by_settings = resolver.resolve_ffmpeg(
         _settings(isolated, bundled_dir=direct), env={}, state=RuntimeState()
     )
@@ -162,14 +167,14 @@ def test_bundled_dir_env_and_resources_layout(
 def test_ffprobe_resolves_independently(isolated: Path) -> None:
     settings = _settings(isolated)
     bundle = isolated / "bundle"
-    _touch(bundle / "ffprobe")
+    _touch(bundle / FFPROBE_BIN)
     resolved = resolver.resolve_ffprobe(
         settings, env={"VIDTRANS_BUNDLED_DIR": str(bundle)}, state=RuntimeState()
     )
     assert (resolved.source, resolved.path, resolved.command) == (
         "bundled",
-        str(bundle / "ffprobe"),
-        (str(bundle / "ffprobe"),),
+        str(bundle / FFPROBE_BIN),
+        (str(bundle / FFPROBE_BIN),),
     )
 
 
@@ -184,7 +189,7 @@ def test_ffmpeg_missing_when_no_candidate(isolated: Path) -> None:
 
 def test_ffmpeg_dev_fallback_uses_build_resources(isolated: Path) -> None:
     repo = isolated / "repo"
-    binary = _touch(repo / "desktop" / "build-resources" / "ffmpeg" / "ffmpeg")
+    binary = _touch(repo / "desktop" / "build-resources" / "ffmpeg" / FFMPEG_BIN)
     resolved = resolver.resolve_ffmpeg(_settings(isolated), env={}, state=RuntimeState())
     assert (resolved.source, resolved.path) == ("dev", str(binary))
 
@@ -193,10 +198,10 @@ def test_ytdlp_precedence_env_managed_bundled_path_dev(
     isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = _settings(isolated)
-    managed = _touch(settings.data_path / "runtimes" / "yt-dlp" / "2026.12.12" / "yt-dlp")
+    managed = _touch(settings.data_path / "runtimes" / "yt-dlp" / "2026.12.12" / YTDLP_BIN)
     _activate(settings.data_path, "yt-dlp", "2026.12.12")
 
-    env_ytdlp = _touch(isolated / "env-yt-dlp")
+    env_ytdlp = _touch(isolated / ("env-" + YTDLP_BIN))
     by_env = resolver.resolve_ytdlp(settings, env={"VIDTRANS_YTDLP": str(env_ytdlp)})
     assert (by_env.source, by_env.path, by_env.command) == (
         "env",
@@ -212,7 +217,7 @@ def test_ytdlp_precedence_env_managed_bundled_path_dev(
     )
 
     bundle = isolated / "bundle"
-    bundled = _touch(bundle / "yt-dlp")
+    bundled = _touch(bundle / YTDLP_BIN)
     by_bundled = resolver.resolve_ytdlp(
         settings, env={"VIDTRANS_BUNDLED_DIR": str(bundle)}, state=RuntimeState()
     )
@@ -315,11 +320,11 @@ def test_invalid_env_override_falls_back_to_managed(
     isolated: Path,
 ) -> None:
     settings = _settings(isolated)
-    managed = _touch(settings.data_path / "runtimes" / "yt-dlp" / "2026.12.12" / "yt-dlp")
+    managed = _touch(settings.data_path / "runtimes" / "yt-dlp" / "2026.12.12" / YTDLP_BIN)
     _activate(settings.data_path, "yt-dlp", "2026.12.12")
 
     resolved = resolver.resolve_ytdlp(
-        settings, env={"VIDTRANS_YTDLP": str(isolated / "missing-yt-dlp")}
+        settings, env={"VIDTRANS_YTDLP": str(isolated / ("missing-" + YTDLP_BIN))}
     )
 
     assert (resolved.source, resolved.path) == ("managed", str(managed))

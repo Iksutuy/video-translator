@@ -61,8 +61,11 @@ def test_sqlalchemy_url_is_sqlite_file(tmp_path: Path) -> None:
 def test_ffmpeg_paths_use_runtime_resolver(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from vidtrans.runtime import resolver
+    from vidtrans.runtime import catalog, resolver
     from vidtrans.runtime.state import InstalledVersion, RuntimeState, save_state
+
+    ffmpeg_name = catalog.binary_name("ffmpeg", catalog.platform_key())
+    ffprobe_name = catalog.binary_name("ffprobe", catalog.platform_key())
 
     for name in (
         "VIDTRANS_FFMPEG",
@@ -76,24 +79,24 @@ def test_ffmpeg_paths_use_runtime_resolver(
     data_dir = tmp_path / "data"
     bundle = tmp_path / "bundle"
     bundle.mkdir()
-    (bundle / "ffmpeg").write_bytes(b"ffmpeg")
-    (bundle / "ffprobe").write_bytes(b"ffprobe")
+    (bundle / ffmpeg_name).write_bytes(b"ffmpeg")
+    (bundle / ffprobe_name).write_bytes(b"ffprobe")
 
     settings = Settings(data_dir=data_dir, secret_key="test", bundled_dir=bundle)
-    assert settings.ffmpeg_path == str(bundle / "ffmpeg")
-    assert settings.ffprobe_path == str(bundle / "ffprobe")
+    assert settings.ffmpeg_path == str(bundle / ffmpeg_name)
+    assert settings.ffprobe_path == str(bundle / ffprobe_name)
 
     managed = data_dir / "runtimes" / "ffmpeg" / "b6.1.1"
     managed.mkdir(parents=True)
-    (managed / "ffmpeg").write_bytes(b"ffmpeg")
-    (managed / "ffprobe").write_bytes(b"ffprobe")
+    (managed / ffmpeg_name).write_bytes(b"ffmpeg")
+    (managed / ffprobe_name).write_bytes(b"ffprobe")
     state = RuntimeState()
     tool = state.for_tool("ffmpeg")
     tool.active = "b6.1.1"
     tool.installed["b6.1.1"] = InstalledVersion("b6.1.1", "2026-12-28T00:00:00+00:00", 12)
     save_state(data_dir, state)
-    assert settings.ffmpeg_path == str(managed / "ffmpeg")
-    assert settings.ffprobe_path == str(managed / "ffprobe")
+    assert settings.ffmpeg_path == str(managed / ffmpeg_name)
+    assert settings.ffprobe_path == str(managed / ffprobe_name)
 
     explicit = Settings(data_dir=data_dir, secret_key="test", ffmpeg_bin="/custom/ffmpeg")
     assert explicit.ffmpeg_path == "/custom/ffmpeg"

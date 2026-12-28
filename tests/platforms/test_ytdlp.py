@@ -206,11 +206,17 @@ def test_probe_prefers_managed_standalone_binary(
 
     monkeypatch.delenv("VIDTRANS_YTDLP", raising=False)
     monkeypatch.delenv("VIDTRANS_BUNDLED_DIR", raising=False)
-    from vidtrans.runtime import resolver
+    from vidtrans.runtime import catalog, resolver
 
     monkeypatch.setattr(resolver.shutil, "which", lambda _name: None)
     settings = _runtime_settings(tmp_path)
-    binary = settings.data_path / "runtimes" / "yt-dlp" / "2026.12.12" / "yt-dlp"
+    binary = (
+        settings.data_path
+        / "runtimes"
+        / "yt-dlp"
+        / "2026.12.12"
+        / catalog.binary_name("yt-dlp", catalog.platform_key())
+    )
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b"binary")
     state = RuntimeState()
