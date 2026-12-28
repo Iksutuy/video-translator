@@ -104,21 +104,15 @@ def _from_env(tool: str, env: Mapping[str, str], settings: Settings | None) -> R
         value = env.get("VIDTRANS_YTDLP")
         from_env = bool(value)
     elif tool == "ffmpeg":
+        configured = getattr(settings, "ffmpeg_bin", None) or getattr(settings, "ffmpeg", None)
         env_value = env.get("VIDTRANS_FFMPEG_BIN") or env.get("VIDTRANS_FFMPEG")
         from_env = bool(env_value)
-        value = (
-            env_value
-            or getattr(settings, "ffmpeg_bin", None)
-            or getattr(settings, "ffmpeg", None)
-        )
+        value = env_value or configured
     elif tool == "ffprobe":
+        configured = getattr(settings, "ffprobe_bin", None) or getattr(settings, "ffprobe", None)
         env_value = env.get("VIDTRANS_FFPROBE_BIN") or env.get("VIDTRANS_FFPROBE")
         from_env = bool(env_value)
-        value = (
-            env_value
-            or getattr(settings, "ffprobe_bin", None)
-            or getattr(settings, "ffprobe", None)
-        )
+        value = env_value or configured
     if not value:
         return None
     # A stale/mistyped *environment* override must not hide a working managed or
