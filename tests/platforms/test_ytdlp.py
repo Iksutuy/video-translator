@@ -49,7 +49,9 @@ def test_probe_parses_metadata() -> None:
     assert "en" in info.manual_subtitles
     assert info.max_height == 1080
     args, kwargs = runner.calls[0]
-    assert args[1:3] == ["-m", "yt_dlp"]
+    # Source checkouts may resolve either the yt-dlp console script (CI's uv
+    # environment) or the module fallback; both are valid invocations.
+    assert args[0].endswith("yt-dlp") or args[1:3] == ["-m", "yt_dlp"]
     assert "-J" in args
     assert "--no-playlist" in args
     assert kwargs["capture_stdout"] is True

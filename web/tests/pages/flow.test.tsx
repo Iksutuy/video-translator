@@ -80,9 +80,10 @@ describe("2-click translation flow", () => {
     });
 
     // Client-side navigation to the task detail route.
-    expect(
-      await screen.findByRole("heading", { name: parsed.title ?? "" }, { timeout: 5000 }),
-    ).toBeInTheDocument();
+    await waitFor(
+      () => expect(screen.getByRole("heading", { name: parsed.title ?? "" })).toBeInTheDocument(),
+      { timeout: 5000 },
+    );
     // The detail effect opens the EventSource after the route renders; wait
     // for that effect instead of assuming it finished in the same tick.
     await waitFor(() => expect(EventSource.instances).toHaveLength(1));
