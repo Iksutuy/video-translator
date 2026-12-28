@@ -59,6 +59,8 @@ class FakeRunner:
             raise FileNotFoundError(args[0])
         if args[1:] == ["-version"]:
             return subprocess.CompletedProcess(args, 0, f"{Path(args[0]).name} version 6.1.1\n", "")
+        if args[1:] == ["--version"]:
+            return subprocess.CompletedProcess(args, 0, "2026.12.12\n", "")
         if args[1:] == ["-hide_banner", "-filters"]:
             return subprocess.CompletedProcess(args, 0, self.filters, "")
         if args[1:] == ["-hide_banner", "-encoders"]:
@@ -149,9 +151,15 @@ def test_collect_checks_reports_all_checks_and_passes(tmp_path: Path) -> None:
     for name in ("cuda", "nvenc", "videotoolbox"):
         assert checks[name]["required"] is False, name
         assert checks[name]["ok"] is True, name
-    assert checks["ffmpeg"]["value"] == FFMPEG
-    assert checks["ffprobe"]["value"] == FFPROBE
+    assert checks["ffmpeg"]["value"] == "6.1.1"
+    assert checks["ffmpeg"]["path"] == FFMPEG
+    assert checks["ffmpeg"]["source"] == "env"
+    assert checks["ffprobe"]["value"] == "6.1.1"
+    assert checks["ffprobe"]["path"] == FFPROBE
+    assert checks["ffprobe"]["source"] == "env"
     assert checks["yt_dlp"]["value"] == "2026.12.12"
+    for item in checks.values():
+        assert {"name", "label", "ok", "required", "value", "detail", "path", "source"} <= set(item)
 
 
 def test_optional_gpu_checks_do_not_fail_the_run(tmp_path: Path) -> None:
@@ -564,3 +572,52 @@ def test_check_env_handles_launch_failure(
 
     assert check_env.main() == 127
     assert "failed to launch" in capsys.readouterr().err
+
+
+def test_collect_checks_executes_resolved_ytdlp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    fake_ytdlp = tmp_path / "yt-dlp"
+    fake_ytdlp.write_text("fake")
+    monkeypatch.setenv("VIDTRANS_YTDLP", str(fake_ytdlp))
+    runner = FakeRunner()
+    kwargs = _check_kwargs(tmp_path, runner)
+    del kwargs["ytdlp_probe"]
+
+    report = collect_checks(settings, **kwargs)
+
+    checks = _by_name(report)
+    assert checks["yt_dlp"]["ok"] is True
+    assert checks["yt_dlp"]["value"] == "2026.12.12"
+    assert checks["yt_dlp"]["path"] == str(fake_ytdlp)
+    assert checks["yt_dlp"]["source"] == "env"
+    assert [str(fake_ytdlp), "--version"] in runner.calls
+
+
+def test_collect_checks_fails_when_resolved_ytdlp_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    broken_ytdlp = tmp_path / "broken-yt-dlp"
+    broken_ytdlp.write_text("broken")
+    monkeypatch.setenv("VIDTRANS_YTDLP", str(broken_ytdlp))
+
+    class FailingYtDlpRunner(FakeRunner):
+        def __call__(self, args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            self.calls.append(list(args))
+            if args[1:] == ["--version"]:
+                return subprocess.CompletedProcess(args, 1, "", "yt-dlp exploded")
+            return super().__call__(args, **kwargs)
+
+    runner = FailingYtDlpRunner()
+    kwargs = _check_kwargs(tmp_path, runner)
+    del kwargs["ytdlp_probe"]
+
+    report = collect_checks(settings, **kwargs)
+
+    checks = _by_name(report)
+    assert checks["yt_dlp"]["ok"] is False
+    assert "yt-dlp exploded" in checks["yt_dlp"]["detail"]
+    assert "yt_dlp" in report["required_failures"]
+    assert [str(broken_ytdlp), "--version"] in runner.calls

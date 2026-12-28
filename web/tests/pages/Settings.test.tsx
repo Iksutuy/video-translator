@@ -75,12 +75,14 @@ describe("Settings page", () => {
     expect(testCall).toBeDefined();
     expect(requestInfo(testCall![0], testCall![1]).body).toEqual({ provider: "llm" });
 
-    // Other providers stay masked and independent.
-    const tts = screen.getByRole("region", { name: "云 TTS" });
+    // Other providers stay masked and independent (each has its own sub-tab).
+    await user.click(screen.getByRole("tab", { name: "云 TTS" }));
+    const tts = await screen.findByRole("region", { name: "云 TTS" });
     expect((within(tts).getByLabelText("API Key") as HTMLInputElement).value).toBe(TEST_SECRET_MASK);
     expect(within(tts).getByLabelText("音色目录")).toHaveValue("alloy | Alloy");
     expect(within(tts).getByLabelText("默认音色")).toHaveValue("alloy");
-    const asr = screen.getByRole("region", { name: "云 ASR" });
+    await user.click(screen.getByRole("tab", { name: "云 ASR" }));
+    const asr = await screen.findByRole("region", { name: "云 ASR" });
     expect(within(asr).getByLabelText("模型")).toHaveValue("whisper-demo");
   });
 
@@ -124,7 +126,7 @@ describe("Settings page", () => {
         return undefined;
       }),
     );
-    const { user } = renderApp("/settings");
+    const { user } = renderApp("/settings?tab=storage");
     const cookieRegion = await screen.findByRole("region", { name: "Cookie" });
     const youtube = within(cookieRegion).getByRole("region", { name: "YouTube" });
     expect(within(youtube).getByText("未配置")).toBeInTheDocument();
@@ -168,6 +170,38 @@ describe("Settings page", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("keeps cookie configuration after switching settings tabs", async () => {
+    let cookies = { youtube: { configured: false }, bilibili: { configured: false } };
+    stubFetch(
+      withBootstrap(makeOptions(), (url, init) => {
+        const { path, method } = requestInfo(url, init);
+        if (path === "/api/v1/settings" && method === "GET") {
+          return mockJson(makeSettings({ cookies }));
+        }
+        if (path === "/api/v1/settings/cookies/youtube" && method === "PUT") {
+          cookies = { ...cookies, youtube: { configured: true } };
+          return mockJson({ ok: true, site: "youtube", configured: true });
+        }
+        return undefined;
+      }),
+    );
+    const { user } = renderApp("/settings?tab=storage");
+    const cookieRegion = await screen.findByRole("region", { name: "Cookie" });
+    const youtube = within(cookieRegion).getByRole("region", { name: "YouTube" });
+    const file = new File(["# Netscape HTTP Cookie File\n"], "cookies.txt", { type: "text/plain" });
+    await user.upload(within(youtube).getByLabelText("选择 YouTube Cookie 文件"), file);
+    await user.click(within(youtube).getByRole("button", { name: /上传 Cookie/ }));
+    await waitFor(() => expect(within(youtube).getByText("已配置")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("tab", { name: "模型服务" }));
+    await user.click(screen.getByRole("tab", { name: "下载与上传" }));
+
+    const restored = await screen.findByRole("region", { name: "Cookie" });
+    const restoredYoutube = within(restored).getByRole("region", { name: "YouTube" });
+    expect(within(restoredYoutube).getByText("已配置")).toBeInTheDocument();
+    expect(within(restoredYoutube).getByRole("button", { name: /删除 Cookie/ })).toBeEnabled();
+  });
+
   it("shows the theme controls, service limits and a retry state on load failure", async () => {
     let attempts = 0;
     stubFetch(
@@ -187,6 +221,8 @@ describe("Settings page", () => {
     expect(await screen.findByText("无法加载设置")).toBeInTheDocument();
     expect(screen.getByText("设置读取失败")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /重试/ }));
+    expect(await screen.findByRole("region", { name: "云翻译（LLM）" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "外观与账户" }));
     expect(await screen.findByRole("heading", { name: "外观与账户" })).toBeInTheDocument();
     expect(screen.getByText(/服务限制：视频最长 120 分钟/)).toBeInTheDocument();
     expect(within(screen.getByRole("main")).getByRole("button", { name: /切换到.*主题/ })).toBeInTheDocument();
@@ -210,7 +246,7 @@ describe("Settings page", () => {
         return undefined;
       }),
     );
-    const { user } = renderApp("/settings");
+    const { user } = renderApp("/settings?tab=storage");
     const upload = await screen.findByRole("region", { name: "上传" });
     // WebDAV is selected: its fields are visible, S3 fields are hidden.
     expect(within(upload).getByLabelText("Base URL")).toBeInTheDocument();

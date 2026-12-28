@@ -13,6 +13,20 @@ from vidtrans.infra.db import engine_from_settings, make_session_factory
 from vidtrans.infra.migrate import run_migrations
 
 
+@pytest.fixture(autouse=True)
+def _clear_runtime_tool_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep CI-injected ffmpeg/yt-dlp paths from overriding test fixtures."""
+
+    for name in (
+        "VIDTRANS_FFMPEG",
+        "VIDTRANS_FFPROBE",
+        "VIDTRANS_FFMPEG_BIN",
+        "VIDTRANS_FFPROBE_BIN",
+        "VIDTRANS_YTDLP",
+        "VIDTRANS_BUNDLED_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
 @pytest.fixture()
 def settings(tmp_path: Path) -> Settings:
     """Isolated settings with a temporary data directory and test secret key."""

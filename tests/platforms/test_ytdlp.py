@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -48,7 +49,9 @@ def test_probe_parses_metadata() -> None:
     assert "en" in info.manual_subtitles
     assert info.max_height == 1080
     args, kwargs = runner.calls[0]
-    assert args[1:3] == ["-m", "yt_dlp"]
+    # Source checkouts may resolve either the yt-dlp console script (CI's uv
+    # environment) or the module fallback; both are valid invocations.
+    assert Path(args[0]).name in {"yt-dlp", "yt-dlp.exe"} or args[1:3] == ["-m", "yt_dlp"]
     assert "-J" in args
     assert "--no-playlist" in args
     assert kwargs["capture_stdout"] is True
@@ -188,3 +191,89 @@ def test_progress_parser() -> None:
     assert parse_download_progress("[download] 12.5% of 10MiB") == 0.125
     assert parse_download_progress("nothing") is None
     assert parse_download_progress("download:1/0") is None
+
+
+def _runtime_settings(tmp_path: Path) -> Any:
+    from vidtrans.config import Settings
+
+    return Settings(data_dir=tmp_path / "data", secret_key="test")
+
+
+def test_probe_prefers_managed_standalone_binary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vidtrans.runtime.state import InstalledVersion, RuntimeState, save_state
+
+    monkeypatch.delenv("VIDTRANS_YTDLP", raising=False)
+    monkeypatch.delenv("VIDTRANS_BUNDLED_DIR", raising=False)
+    from vidtrans.runtime import catalog, resolver
+
+    monkeypatch.setattr(resolver.shutil, "which", lambda _name: None)
+    settings = _runtime_settings(tmp_path)
+    binary = (
+        settings.data_path
+        / "runtimes"
+        / "yt-dlp"
+        / "2026.12.12"
+        / catalog.binary_name("yt-dlp", catalog.platform_key())
+    )
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"binary")
+    state = RuntimeState()
+    tool = state.for_tool("yt-dlp")
+    tool.active = "2026.12.12"
+    tool.installed["2026.12.12"] = InstalledVersion("2026.12.12", "now", 6)
+    save_state(settings.data_path, state)
+
+    data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    runner = FakeRunner(ProcessResult(0, stdout=json.dumps(data)))
+    downloader = YtDlpDownloader(
+        runner=runner,
+        resolve_url=lambda raw: validate_source_url(raw).canonical_url,
+        settings=settings,
+    )
+    downloader.probe("https://youtu.be/dQw4w9WgXcQ")
+    args, _kwargs = runner.calls[0]
+    assert args[0] == str(binary)
+    assert args[1:3] == ["--no-color", "--no-playlist"]
+
+
+def test_probe_uses_explicit_ytdlp_env_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    custom_ytdlp = tmp_path / "yt-dlp"
+    custom_ytdlp.write_text("fake")
+    monkeypatch.setenv("VIDTRANS_YTDLP", str(custom_ytdlp))
+    data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    runner = FakeRunner(ProcessResult(0, stdout=json.dumps(data)))
+    downloader = YtDlpDownloader(
+        runner=runner,
+        resolve_url=lambda raw: validate_source_url(raw).canonical_url,
+        settings=_runtime_settings(tmp_path),
+    )
+    downloader.probe("https://youtu.be/dQw4w9WgXcQ")
+    args, _kwargs = runner.calls[0]
+    assert args[0] == str(custom_ytdlp)
+
+
+def test_probe_uses_hidden_cli_when_frozen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    monkeypatch.delenv("VIDTRANS_YTDLP", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    from vidtrans.runtime import resolver
+
+    monkeypatch.setattr(resolver.shutil, "which", lambda _name: None)
+    data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    runner = FakeRunner(ProcessResult(0, stdout=json.dumps(data)))
+    downloader = YtDlpDownloader(
+        runner=runner,
+        resolve_url=lambda raw: validate_source_url(raw).canonical_url,
+        settings=_runtime_settings(tmp_path),
+    )
+    downloader.probe("https://youtu.be/dQw4w9WgXcQ")
+    args, _kwargs = runner.calls[0]
+    assert args[0] == sys.executable
+    assert args[1] == "_ytdlp"

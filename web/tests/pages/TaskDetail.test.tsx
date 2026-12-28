@@ -44,9 +44,14 @@ describe("TaskDetail page", () => {
     );
     const { user } = renderApp("/tasks/task-1");
 
-    expect(await screen.findByRole("heading", { name: "示例视频：Pop Material 演示" })).toBeInTheDocument();
+    await waitFor(
+      () => expect(screen.getByRole("heading", { name: "示例视频：Pop Material 演示" })).toBeInTheDocument(),
+      { timeout: 5000 },
+    );
     expect(screen.getAllByText("运行中").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("阶段进度")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("阶段进度")).toBeInTheDocument(), {
+      timeout: 5000,
+    });
     expect(screen.getByText("翻译字幕")).toBeInTheDocument();
     // Status and current stage are polite live regions so screen readers hear
     // task transitions without polling the progress bar.

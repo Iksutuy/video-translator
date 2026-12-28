@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vidtrans.domain.errors import (
     BotCheckError,
@@ -24,6 +23,10 @@ from vidtrans.domain.options import TaskOptions
 from vidtrans.infra.process import ProcessRunner, python_env
 from vidtrans.platforms.ssrf import resolve_allowed_url
 from vidtrans.platforms.urls import SourceRef, validate_source_url
+from vidtrans.runtime.resolver import ytdlp_command
+
+if TYPE_CHECKING:
+    from vidtrans.config import Settings
 
 _VIDEO_EXTS = {".mkv", ".mp4", ".webm", ".mov", ".flv", ".avi"}
 _PROGRESS = re.compile(r"download:(\d+)/(\d+)")
@@ -140,12 +143,30 @@ class YtDlpDownloader:
         self,
         runner: ProcessRunner | None = None,
         resolve_url: Callable[[str], str] | None = None,
+        settings: Settings | None = None,
     ) -> None:
+        """Create a downloader.
+
+        Args:
+            runner: Subprocess runner (defaults to :class:`ProcessRunner`).
+            resolve_url: URL policy callback (SSRF/allow-list validation).
+            settings: Optional settings for managed/bundled yt-dlp resolution;
+                loaded from the environment when omitted.
+        """
         self._runner = runner or ProcessRunner()
         self._resolve_url = resolve_url or resolve_allowed_url
+        self._settings = settings
 
     def _base_command(self) -> list[str]:
-        return [sys.executable, "-m", "yt_dlp", "--no-color", "--no-playlist"]
+        """Return the yt-dlp argv prefix using the resolved runtime tool.
+
+        Prefers an explicit ``VIDTRANS_YTDLP`` override, the managed active
+        standalone binary, a bundled binary or PATH entry; otherwise uses the
+        hidden ``vidtrans _ytdlp`` command when frozen and ``python -m yt_dlp``
+        in source checkouts.
+        """
+
+        return [*ytdlp_command(self._settings), "--no-color", "--no-playlist"]
 
     def _resolve(self, raw_url: str) -> SourceRef:
         safe_url = self._resolve_url(raw_url)

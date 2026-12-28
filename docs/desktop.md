@@ -144,13 +144,15 @@ pnpm --dir desktop exec electron-builder --linux --publish never
 
 | 平台 | ffmpeg | ffprobe |
 | --- | --- | --- |
-| Windows x64 | `ffmpeg-static` b6.1.1 `ffmpeg-win32-x64`（GPL，含 libass/libx264） | `ffprobe-static` 3.1.0 `win32/x64/ffprobe.exe` |
-| Linux x64 | `ffmpeg-static` b6.1.1 `ffmpeg-linux-x64`（GPL，含 libass/libx264） | `ffprobe-static` 3.1.0 `linux/x64/ffprobe` |
-| macOS arm64 | `ffmpeg-static` b6.1.1 `ffmpeg-darwin-arm64`（GPL，含 libass/libx264） | `ffprobe-static` 3.1.0 `darwin/arm64/ffprobe` |
+| Windows x64 | `ffmpeg-static` b6.1.1 `ffmpeg-win32-x64.gz`（GPL，含 libass/libx264） | 同 release `ffprobe-win32-x64.gz` |
+| Linux x64 | `ffmpeg-static` b6.1.1 `ffmpeg-linux-x64.gz`（GPL，含 libass/libx264） | 同 release `ffprobe-linux-x64.gz` |
+| macOS arm64 | `ffmpeg-static` b6.1.1 `ffmpeg-darwin-arm64.gz`（GPL，含 libass/libx264） | 同 release `ffprobe-darwin-arm64.gz` |
 
-> 三平台统一使用 `ffmpeg-static` b6.1.1（约 43–78 MiB / 平台）；`ffprobe-static`
-> 为 3.1.0（其 Linux 二进制为 4.0.2 静态构建，可满足探测需求）。下载归档在 CI 中
-> 直接解压，并保留各构建的许可文件。
+> 三平台统一使用 `ffmpeg-static` b6.1.1 的 ffmpeg + ffprobe 双件套（同一 FFmpeg
+> 版本，解压后约 80 MiB / 个）；每个归档均按固定 SHA-256 校验后再解压，并保留
+> 各构建的许可文件。设置页「运行环境」下载的受管版本使用同一来源与校验规则。
+> 后端解析顺序为显式环境变量/设置 > 受管 active 版本 > `VIDTRANS_BUNDLED_DIR`
+> 内置目录 > PATH；桌面壳只传 `VIDTRANS_BUNDLED_DIR`，不再注入具体二进制路径。
 
 下载后会校验 `ass` 滤镜、`libx264` 编码器与 `ffprobe -version`（仅在与目标平台相同的机器上执行），并把来源 URL、版本、SHA-256 写入 `ffmpeg/VERSION.txt`。发布包与 GPL 许可/来源说明见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)；正式分发需按 GPL 提供对应源代码/许可文本。
 

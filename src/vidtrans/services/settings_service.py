@@ -6,12 +6,19 @@ import copy
 from typing import Any
 
 from vidtrans.config import Settings
+from vidtrans.domain.errors import ValidationError
 from vidtrans.infra.repository import SettingsRepository
+from vidtrans.providers.presets import (
+    CAPABILITY_PRESETS,
+    DEFAULT_PROVIDER_ID,
+    preset_ids,
+)
 
 SECRET_MASK = "••••"
 
 PROVIDER_DEFAULTS: dict[str, dict[str, Any]] = {
     "llm": {
+        "provider_id": DEFAULT_PROVIDER_ID,
         "base_url": "https://api.openai.com/v1",
         "api_key": "",
         "model": "",
@@ -19,11 +26,15 @@ PROVIDER_DEFAULTS: dict[str, dict[str, Any]] = {
         "timeout_s": 120,
     },
     "asr_cloud": {
+        "provider_id": DEFAULT_PROVIDER_ID,
+        "workspace_id": "",
         "base_url": "https://api.openai.com/v1",
         "api_key": "",
         "model": "whisper-1",
     },
     "tts_cloud": {
+        "provider_id": DEFAULT_PROVIDER_ID,
+        "workspace_id": "",
         "base_url": "https://api.openai.com/v1",
         "api_key": "",
         "model": "tts-1",
@@ -81,6 +92,12 @@ class SettingsService:
         return defaults
 
     def _merge(self, name: str, stored: Any) -> dict[str, Any]:
+        """Merge stored provider config over defaults and normalize preset fields.
+
+        Legacy configs saved before presets existed keep their old values and gain
+        the new ``provider_id``/``workspace_id`` defaults without touching secrets.
+        """
+
         merged = self._defaults(name)
         if isinstance(stored, dict):
             for key, value in stored.items():
@@ -88,6 +105,14 @@ class SettingsService:
                     merged[key].update(value)
                 else:
                     merged[key] = value
+        if name in CAPABILITY_PRESETS:
+            provider_id = merged.get("provider_id")
+            if not isinstance(provider_id, str) or not provider_id.strip():
+                merged["provider_id"] = DEFAULT_PROVIDER_ID
+            if name in {"asr_cloud", "tts_cloud"}:
+                workspace_id = merged.get("workspace_id")
+                if not isinstance(workspace_id, str):
+                    merged["workspace_id"] = ""
         return merged
 
     def get_provider(self, name: str) -> dict[str, Any]:
@@ -133,6 +158,8 @@ class SettingsService:
             raise KeyError(name)
         existing = self.get_provider(name)
         merged = self._merge(name, payload)
+        if name in CAPABILITY_PRESETS and merged.get("provider_id") not in preset_ids(name):
+            raise ValidationError(f"未知的 provider_id: {str(merged.get('provider_id'))[:64]}")
         for path in SECRET_PATHS.get(name, set()):
             new_value = self._get_path(merged, path)
             if new_value in (None, "", SECRET_MASK):

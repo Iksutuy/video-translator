@@ -32,8 +32,9 @@ describe("desktop runtime path resolution", () => {
       env: {},
     });
     expect(paths.backendBin).toBe("/app/resources/backend/vidtrans-backend");
-    expect(paths.ffmpeg).toBe("/app/resources/ffmpeg/ffmpeg");
-    expect(paths.ffprobe).toBe("/app/resources/ffmpeg/ffprobe");
+    expect(paths.bundledDir).toBe("/app/resources/ffmpeg");
+    expect(paths).not.toHaveProperty("ffmpeg");
+    expect(paths).not.toHaveProperty("ffprobe");
     expect(paths.webDist).toBe("/app/resources/web/dist");
     expect(paths.dataDir).toBe("/user/data/data");
     expect(paths.logsDir).toBe("/user/data/logs");
@@ -49,8 +50,7 @@ describe("desktop runtime path resolution", () => {
       env: {},
     });
     expect(paths.backendBin).toContain("vidtrans-backend.exe");
-    expect(paths.ffmpeg).toContain("ffmpeg.exe");
-    expect(paths.ffprobe).toContain("ffprobe.exe");
+    expect(paths.bundledDir).toBe("C:/app/resources/ffmpeg");
   });
 
   it("uses dev resources and env overrides", () => {
@@ -61,12 +61,12 @@ describe("desktop runtime path resolution", () => {
       userDataPath: "/user",
       platform: "linux",
       env: {
-        VIDTRANS_FFMPEG: "/custom/ffmpeg",
+        VIDTRANS_BUNDLED_DIR: "/custom/bundle",
         VIDTRANS_BACKEND_BIN: "/custom/backend",
       },
     });
     expect(paths.backendBin).toBe("/custom/backend");
-    expect(paths.ffmpeg).toBe("/custom/ffmpeg");
+    expect(paths.bundledDir).toBe("/custom/bundle");
     expect(paths.webDist).toBe("/repo/web/dist");
   });
 });
@@ -109,7 +109,7 @@ describe("desktop backend launch", () => {
     expect(invocation.cwd).toBe("/repo");
   });
 
-  it("points the backend at bundled web and ffmpeg resources", () => {
+  it("passes the bundled ffmpeg directory instead of direct binary overrides", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "vidtrans-desktop-"));
     const webDist = path.join(root, "web-dist");
     const ffmpegDir = path.join(root, "ffmpeg");
@@ -123,17 +123,36 @@ describe("desktop backend launch", () => {
       dataDir: path.join(root, "data"),
       logsDir: path.join(root, "logs"),
       webDist,
-      ffmpeg: path.join(ffmpegDir, "ffmpeg"),
-      ffprobe: path.join(ffmpegDir, "ffprobe"),
+      bundledDir: ffmpegDir,
       backendBin: path.join(root, "backend"),
     };
     const env = buildBackendEnv(paths, 5000, { EXISTING: "1" });
     expect(env.VIDTRANS_WEB_DIST_DIR).toBe(webDist);
-    expect(env.VIDTRANS_FFMPEG).toBe(paths.ffmpeg);
-    expect(env.VIDTRANS_FFPROBE).toBe(paths.ffprobe);
+    expect(env.VIDTRANS_BUNDLED_DIR).toBe(ffmpegDir);
+    expect(env.VIDTRANS_FFMPEG).toBeUndefined();
+    expect(env.VIDTRANS_FFPROBE).toBeUndefined();
     expect(env.VIDTRANS_DATA_DIR).toBe(paths.dataDir);
     expect(env.VIDTRANS_PORT).toBe("5000");
     expect(env.EXISTING).toBe("1");
+  });
+
+  it("keeps explicit user ffmpeg overrides without injecting bundled paths", () => {
+    const paths = {
+      isPackaged: true,
+      repoRoot: "/repo",
+      dataDir: "/data",
+      logsDir: "/logs",
+      webDist: null,
+      bundledDir: null,
+      backendBin: "/backend",
+    };
+    const env = buildBackendEnv(paths, 5000, {
+      VIDTRANS_FFMPEG: "/user/ffmpeg",
+      VIDTRANS_FFPROBE: "/user/ffprobe",
+    });
+    expect(env.VIDTRANS_FFMPEG).toBe("/user/ffmpeg");
+    expect(env.VIDTRANS_FFPROBE).toBe("/user/ffprobe");
+    expect(env.VIDTRANS_BUNDLED_DIR).toBeUndefined();
   });
 });
 
@@ -172,23 +191,28 @@ describe("desktop launch edge cases", () => {
     expect(invocation.cwd).toBe("/repo");
   });
 
-  it("honours VIDTRANS_DATA_DIR and env binary overrides in packaged builds", () => {
-    const paths = resolveRuntimePaths({
+  it("honours VIDTRANS_DATA_DIR and keeps explicit env overrides in packaged builds", () => {
+    const input = {
       isPackaged: true,
       resourcesPath: "/app/resources",
       repoRoot: "/repo",
       userDataPath: "/user",
-      platform: "win32",
+      platform: "win32" as const,
       env: {
         VIDTRANS_DATA_DIR: "D:/vt-data",
         VIDTRANS_FFMPEG: "D:/custom/ffmpeg.exe",
         VIDTRANS_FFPROBE: "D:/custom/ffprobe.exe",
       },
-    });
+    };
+    const paths = resolveRuntimePaths(input);
     expect(paths.dataDir).toBe("D:/vt-data");
-    expect(paths.ffmpeg).toBe("D:/custom/ffmpeg.exe");
-    expect(paths.ffprobe).toBe("D:/custom/ffprobe.exe");
+    expect(paths.bundledDir).toBe("/app/resources/ffmpeg");
     expect(paths.backendBin).toContain("vidtrans-backend.exe");
+    const env = buildBackendEnv(paths, 5000, input.env);
+    expect(env.VIDTRANS_FFMPEG).toBe("D:/custom/ffmpeg.exe");
+    expect(env.VIDTRANS_FFPROBE).toBe("D:/custom/ffprobe.exe");
+    // The fake resources path does not exist, so no bundled directory is injected.
+    expect(env.VIDTRANS_BUNDLED_DIR).toBeUndefined();
   });
 
   it("runs the packaged backend from the data directory once it exists", () => {
@@ -214,8 +238,7 @@ describe("desktop launch edge cases", () => {
       dataDir: "/tmp/data",
       logsDir: "/tmp/logs",
       webDist: "/app/resources/web/dist",
-      ffmpeg: "/app/resources/ffmpeg/ffmpeg",
-      ffprobe: "/app/resources/ffmpeg/ffprobe",
+      bundledDir: "/app/resources/ffmpeg",
       backendBin: null,
     };
     expect(() => buildBackendInvocation(paths, 43210, "linux")).toThrow(
@@ -231,12 +254,12 @@ describe("desktop launch edge cases", () => {
       dataDir: path.join(root, "data"),
       logsDir: path.join(root, "logs"),
       webDist: path.join(root, "missing-web"),
-      ffmpeg: path.join(root, "missing-ffmpeg"),
-      ffprobe: null,
+      bundledDir: path.join(root, "missing-ffmpeg"),
       backendBin: path.join(root, "missing-backend"),
     };
     const env = buildBackendEnv(paths, 5001, {});
     expect(env.VIDTRANS_WEB_DIST_DIR).toBeUndefined();
+    expect(env.VIDTRANS_BUNDLED_DIR).toBeUndefined();
     expect(env.VIDTRANS_FFMPEG).toBeUndefined();
     expect(env.VIDTRANS_FFPROBE).toBeUndefined();
   });

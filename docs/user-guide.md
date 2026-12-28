@@ -35,7 +35,9 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 
 ### 3.1 翻译（LLM）
 
-任意 OpenAI 兼容的 Chat Completions 服务（OpenAI、DeepSeek、OpenRouter、本地 Ollama / vLLM 等）。
+任意 OpenAI 兼容的 Chat Completions 服务；设置页预置阿里云百炼、火山方舟与 DeepSeek 的当前模型和端点，并提供「自动获取模型」（从 `{base_url}/models` 读取，失败时回退预设并显示原因）。也可继续使用 OpenAI、OpenRouter、本地 Ollama / vLLM 等自定义端点。
+
+预设选择会填入 `provider_id`、`base_url` 与推荐模型；切换后可继续手动修改模型名。
 
 | 字段 | 说明 |
 | --- | --- |
@@ -47,21 +49,25 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 
 翻译会分块发送字幕、带上下文与术语表，并校验 JSON；失败会重试。
 
-### 3.2 云端 ASR（OpenAI 兼容）
+### 3.2 云端 ASR（字幕 / VTT）
 
-| 字段 | 说明 |
-| --- | --- |
-| `base_url` | OpenAI 兼容 API 根地址 |
-| `api_key` | API Key |
-| `model` | 转写模型，默认 `whisper-1` |
+支持三类协议预设：
 
-仅当平台没有可用字幕且需要 ASR 时才会调用；`asr_provider=auto` 时已配置云端 ASR 会优先使用云 ASR。
+| 预设 | 协议与模型 | 备注 |
+| --- | --- | --- |
+| 阿里云百炼 | 原生 Qwen-Audio-ASR，`qwen-audio-3.1-asr-flash` | 需要填写业务空间 ID（Workspace ID）；返回句/词级毫秒时间戳，用于生成 VTT |
+| 火山方舟 | Ark Responses 音频理解，`doubao-seed-2-1-lite-260915` 等 | 本地音频按分片生成近似 VTT 时间轴；会显示近似时间轴警告 |
+| 自定义 OpenAI 兼容 | `/audio/transcriptions`，默认 `whisper-1` | 适合 OpenAI 兼容网关 / 本地服务 |
+
+字段包括 `provider_id`、`base_url`、`api_key`、`model`；百炼需要 `workspace_id`。仅当平台没有可用字幕且需要 ASR 时才会调用；`asr_provider=auto` 时已配置云端 ASR 会优先使用云 ASR。
 
 ### 3.3 云 TTS（可选配音）
 
+支持阿里云百炼（`qwen-audio-3.1-tts-flash`，需 Workspace ID）、火山豆包语音（`doubao-seed-tts-3.0`，`X-Api-Key`）原生预设，以及自定义 OpenAI 兼容 `/audio/speech`。预设会提供推荐音色列表。
+
 | 字段 | 说明 |
 | --- | --- |
-| `base_url` / `api_key` / `model` | OpenAI 兼容 `/audio/speech` 服务；`model` 默认 `tts-1` |
+| `base_url` / `api_key` / `model` | 所选预设的端点/密钥/模型；自定义时为 OpenAI 兼容 `/audio/speech` |
 | `voice_catalog` | 可选音色列表，每行一个：`id` 或 `id \| 显示名`（保存后出现在任务选项的音色下拉中） |
 | `default_voice` | 默认音色，默认 `alloy` |
 | `response_format` | 请求的音频格式，默认 `mp3` |
@@ -77,9 +83,22 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 | `model` | 模型名（默认 `small`；任务里可用 `asr_model` 覆盖） |
 | `compute_type` | `auto` 或显式精度（如 `int8`、`float16`） |
 
-首次使用会下载模型到 `data/models/`（或对应数据卷），耗时与磁盘占用取决于模型大小；内存不足或下载失败会给出错误，不会静默切换到其他 provider（`auto` 解析顺序除外）。本地 ASR 适合没有云 Key 或隐私敏感场景；GPU 能明显加速。
+首次使用会下载模型到 `data/models/`（或对应数据卷），耗时与磁盘占用取决于模型大小；也可先在「设置 → 运行环境」中下载固定版本模型（tiny/base/small/medium/large-v3），安装完成后离线加载。内存不足或下载失败会给出错误，不会静默切换到其他 provider（`auto` 解析顺序除外）。本地 ASR 适合没有云 Key 或隐私敏感场景；GPU 能明显加速。
 
-### 3.5 上传
+### 3.5 运行环境与依赖
+
+- 应用启动时会自动做环境预检：yt-dlp、ffmpeg、ffprobe、libass、libx264、字体、数据目录、磁盘与内存为必需项；CUDA/硬件编码为可选项。必需项缺失时显示门禁，点击「前往设置」进入「运行环境」。
+- 「运行环境」页列出检测结果与来源（内置 / 受管 / PATH / 开发模式）；可安装受管 yt-dlp（固定 2026.12.12）与 ffmpeg/ffprobe（b6.1.1 双件套），并执行启用、回滚、删除。安装不会自动启用；当前激活版本不可删除。
+- 本地 ASR 模型列表显示是否已安装、大小与版本；可下载或删除。下载需要访问 GitHub / Hugging Face，并占用额外磁盘空间。
+- 下载使用固定 SHA-256 校验与白名单主机；校验失败不会启用。桌面版内置 ffmpeg/ffprobe 仍可离线使用，受管版本会覆盖内置版本。
+
+### 3.6 日志与诊断
+
+- 后端将结构化事件写入 `<数据目录>/logs/app.jsonl`（默认 10 MiB × 5 轮转），stdout 同时输出人类可读日志；HTTP 请求带 `X-Request-ID`。
+- 「设置 → 日志与诊断」可查看日志尾部（最近 500 行）并下载文件；`backend.log`（桌面壳捕获的后端子进程输出）也会出现在列表中。
+- 日志自动脱敏 API Key、Cookie、Authorization、Bearer 与签名 URL 参数；任务日志文件仍按任务保留。
+
+### 3.7 上传
 
 | 字段 | 说明 |
 | --- | --- |
@@ -90,7 +109,7 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 
 任务选项里的 `upload_backend` 为空时使用这里的默认后端；`remote_dir` 作为远程子目录（拒绝 `..` 等路径穿越片段）。
 
-### 3.6 Cookies（YouTube / 哔哩哔哩）
+### 3.8 Cookies（YouTube / 哔哩哔哩）
 
 平台要求登录或出现机器人校验时，需要上传对应站点的 Cookie：
 
