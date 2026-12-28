@@ -395,4 +395,129 @@ describe("Settings provider presets and model discovery", () => {
     expect(presetCalls).toBe(1);
     expect(within(presetSelect).getByRole("option", { name: /自定义/ })).toBeInTheDocument();
   });
+
+  it("shows remote Bailian ASR/TTS models, preset TTS voices and warnings", async () => {
+    const settings = makeSettings();
+    const fetchBodies: Array<{ capability: string; provider_id: string; workspace_id?: string }> = [];
+    stubFetch(
+      withBootstrap(makeOptions(), (url, init) => {
+        const { path, method, body } = requestInfo(url, init);
+        if (path === "/api/v1/settings" && method === "GET") {
+          return mockJson(settings);
+        }
+        if (path === "/api/v1/settings/models" && method === "POST") {
+          const payload = body as { capability: string; provider_id: string; workspace_id?: string };
+          fetchBodies.push(payload);
+          if (payload.capability === "asr_cloud") {
+            return mockJson({
+              models: [
+                { id: "qwen-audio-3.1-asr-flash", label: "Qwen-Audio-3.1-ASR-Flash" },
+                { id: "qwen3-asr-flash", label: "Qwen3-ASR-Flash" },
+              ],
+              voices: [],
+              source: "remote",
+              warning: null,
+            });
+          }
+          return mockJson({
+            models: [{ id: "qwen-audio-3.1-tts-flash", label: "Qwen-Audio-3.1-TTS-Flash" }],
+            voices: [
+              { id: "longanhuan_v3.1", label: "龙安欢" },
+              { id: "longxiaochun_v3.1", label: "龙小淳" },
+            ],
+            source: "remote",
+            warning: "音色列表沿用预设（服务端接口不返回音色）",
+          });
+        }
+        return undefined;
+      }),
+    );
+    const { user } = renderApp("/settings");
+    await screen.findByRole("region", { name: "云翻译（LLM）" });
+
+    await user.click(screen.getByRole("tab", { name: "云 ASR" }));
+    const asr = await screen.findByRole("region", { name: "云 ASR" });
+    expect(
+      within(asr).getByText("按当前服务商、地址与密钥拉取模型列表；失败时回退预设列表。"),
+    ).toBeInTheDocument();
+    await user.selectOptions(within(asr).getByRole("combobox", { name: "服务商预设" }), "bailian");
+    await user.type(within(asr).getByLabelText("Workspace ID"), "ws-123");
+    await user.click(within(asr).getByRole("button", { name: "自动获取模型" }));
+    await waitFor(() => expect(fetchBodies).toHaveLength(1));
+    expect(fetchBodies[0]).toEqual({
+      capability: "asr_cloud",
+      provider_id: "bailian",
+      base_url: "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com",
+      workspace_id: "ws-123",
+    });
+    expect(await within(asr).findByText("已从服务端获取 2 个模型")).toBeInTheDocument();
+    const asrModelSelect = await within(asr).findByRole("combobox", { name: "可选模型" });
+    expect(within(asrModelSelect).getByRole("option", { name: "Qwen3-ASR-Flash" })).toBeInTheDocument();
+    await user.selectOptions(asrModelSelect, "qwen3-asr-flash");
+    expect(within(asr).getByLabelText("模型")).toHaveValue("qwen3-asr-flash");
+    expect(within(asr).queryByText(/音色来自预设/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "云 TTS" }));
+    const tts = await screen.findByRole("region", { name: "云 TTS" });
+    expect(
+      within(tts).getByText("按当前服务商、地址与密钥获取模型列表；音色沿用预设，失败时回退预设列表。"),
+    ).toBeInTheDocument();
+    await user.selectOptions(within(tts).getByRole("combobox", { name: "服务商预设" }), "bailian");
+    await user.type(within(tts).getByLabelText("Workspace ID"), "ws-123");
+    await user.click(within(tts).getByRole("button", { name: "自动获取模型" }));
+    await waitFor(() => expect(fetchBodies).toHaveLength(2));
+    expect(fetchBodies[1]).toMatchObject({
+      capability: "tts_cloud",
+      provider_id: "bailian",
+      workspace_id: "ws-123",
+    });
+    expect(
+      await within(tts).findByText("已从服务端获取 1 个模型，音色来自预设（2 个）"),
+    ).toBeInTheDocument();
+    expect(within(tts).getByText(/音色列表沿用预设（服务端接口不返回音色）/)).toBeInTheDocument();
+    const voiceSelect = await within(tts).findByRole("combobox", { name: "可选音色" });
+    expect(within(tts).getByText("从预设音色列表中选择，或在上方手动填写音色 ID。")).toBeInTheDocument();
+    await user.selectOptions(voiceSelect, "longxiaochun_v3.1");
+    expect(within(tts).getByLabelText("默认音色")).toHaveValue("longxiaochun_v3.1");
+  });
+
+  it("clears previous model discovery results when a re-fetch fails", async () => {
+    const settings = makeSettings();
+    let attempts = 0;
+    stubFetch(
+      withBootstrap(makeOptions(), (url, init) => {
+        const { path, method } = requestInfo(url, init);
+        if (path === "/api/v1/settings" && method === "GET") {
+          return mockJson(settings);
+        }
+        if (path === "/api/v1/settings/models" && method === "POST") {
+          attempts += 1;
+          if (attempts === 1) {
+            return mockJson({
+              models: [{ id: "remote-model-1", label: "Remote Model 1" }],
+              voices: [],
+              source: "remote",
+              warning: "首次获取提示",
+            });
+          }
+          return mockJson({ code: "upstream_error", message: "上游模型列表不可用" }, 502);
+        }
+        return undefined;
+      }),
+    );
+    const { user } = renderApp("/settings");
+    const llm = await screen.findByRole("region", { name: "云翻译（LLM）" });
+    await user.click(within(llm).getByRole("button", { name: "自动获取模型" }));
+    expect(await within(llm).findByText(/已从服务端获取 1 个模型/)).toBeInTheDocument();
+    expect(within(llm).getByText(/首次获取提示/)).toBeInTheDocument();
+    expect(await within(llm).findByRole("combobox", { name: "可选模型" })).toBeInTheDocument();
+
+    await user.click(within(llm).getByRole("button", { name: "自动获取模型" }));
+    expect(
+      await within(llm).findByText(/自动获取模型失败：上游模型列表不可用/),
+    ).toBeInTheDocument();
+    expect(within(llm).queryByText(/已从服务端获取 1 个模型/)).not.toBeInTheDocument();
+    expect(within(llm).queryByText(/首次获取提示/)).not.toBeInTheDocument();
+    expect(within(llm).queryByRole("combobox", { name: "可选模型" })).not.toBeInTheDocument();
+  });
 });

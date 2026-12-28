@@ -24,7 +24,9 @@ GitHub Release 另附三个校验和文件：`SHA256SUMS-linux.txt`、`SHA256SUM
 - 内置 `resources/ffmpeg/ffmpeg[.exe]` 与 `ffprobe[.exe]`（含 libass、libx264）；
 - `LICENSE`、`THIRD_PARTY_NOTICES.md`、`ffmpeg/VERSION.txt` 与各平台第三方许可文件。
 
-> 包体积较大是内置 ffmpeg + 本地 ASR 依赖（ctranslate2 / av / onnxruntime / sherpa-onnx）的结果；faster-whisper 与 X-ASR / SenseVoice / Qwen3-ASR 模型均不随包分发，需要在「设置 → 运行环境」按需下载。sherpa-onnx 模型固定使用 CPU 推理，Qwen3-ASR 解压后约 938 MB。
+> 包体积较大是内置 ffmpeg + 本地 ASR 依赖（ctranslate2 / av / onnxruntime / sherpa-onnx）的结果；faster-whisper、X-ASR / SenseVoice / Qwen3-ASR 模型与受管 Noto Sans CJK SC 字体均不随包分发，需要在「设置 → 运行环境」按需下载/修复。sherpa-onnx 模型固定使用 CPU 推理，Qwen3-ASR 解压后约 938 MB。
+>
+> macOS 当前产物为 ad-hoc 签名、未公证；首次启动 Gatekeeper 验证大包可能较慢，需用户提供 Apple Developer ID 凭据才能签名/公证；Windows 未签名包同理。启动预检已做去重/缓存与内建 yt-dlp 版本快速读取，平台级首次扫描耗时不在代码优化范围。
 
 ## 2. Windows 使用
 

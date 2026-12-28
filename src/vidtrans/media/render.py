@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
@@ -89,6 +90,60 @@ def parse_ffmpeg_progress(line: str, duration_ms: int) -> float | None:
     return max(0.0, min(1.0, int(match.group(1)) / (duration_ms * 1000.0)))
 
 
+_FILTER_OPTION_SPECIALS = re.compile(r"([\\':])")
+_FILTERGRAPH_SPECIALS = re.compile(r"([\\':,;\[\]])")
+
+
+def _escape_filter_option(value: str) -> str:
+    """First-level ffmpeg escaping for one filter option value.
+
+    Escapes the escaping characters (backslash, single quote) and the option
+    separator ``:`` as described in ffmpeg-filters "Notes on filtergraph
+    escaping".
+    """
+
+    return _FILTER_OPTION_SPECIALS.sub(r"\\\1", value)
+
+
+def _escape_filtergraph(value: str) -> str:
+    """Second-level ffmpeg escaping for embedding text in a filtergraph.
+
+    In addition to the escaping characters and ``:``, the filtergraph special
+    characters ``,;[]`` are escaped so the value cannot terminate the filter,
+    the filterchain or a label.
+    """
+
+    return _FILTERGRAPH_SPECIALS.sub(r"\\\1", value)
+
+
+def _escape_filter_value(value: str) -> str:
+    """Apply both ffmpeg escaping levels to a literal filter option value."""
+
+    return _escape_filtergraph(_escape_filter_option(value))
+
+
+def _ass_filter_value(ass_name: str, fonts_dir: Path | str | None) -> str:
+    """Build the ``ass`` filter value, adding ``fontsdir`` when the dir exists.
+
+    Both the ASS filename and the fonts directory are escaped for ffmpeg's
+    two-level filter syntax (option level, then filtergraph level), so Windows
+    drive paths (``C:/...``) and directories containing ``, ; ' [ ] :`` survive
+    the filtergraph and option parsers intact.  On Windows backslashes are
+    normalized to forward slashes before escaping.
+    """
+
+    value = f"ass={_escape_filter_value(ass_name)}"
+    if fonts_dir is None:
+        return value
+    fonts_path = Path(fonts_dir)
+    if not fonts_path.is_dir():
+        return value
+    raw = str(fonts_path)
+    if os.name == "nt":
+        raw = raw.replace("\\", "/")
+    return f"{value}:fontsdir={_escape_filter_value(raw)}"
+
+
 def build_hard_subtitle_command(
     workdir: Path,
     input_path: Path,
@@ -101,8 +156,14 @@ def build_hard_subtitle_command(
     audio_override: Path | None = None,
     has_audio: bool = True,
     ffmpeg_path: str = "ffmpeg",
+    fonts_dir: Path | str | None = None,
 ) -> list[str]:
-    """Build a hard-subtitle command; ASS uses a relative name inside workdir."""
+    """Build a hard-subtitle command; ASS uses a relative name inside workdir.
+
+    ``fonts_dir`` (the managed ``<data>/fonts`` directory) is passed to the
+    libass-backed ``ass`` filter as ``fontsdir=...`` when the directory exists;
+    the ASS filename itself stays relative to ``workdir``.
+    """
 
     command = [
         ffmpeg_path,
@@ -123,7 +184,7 @@ def build_hard_subtitle_command(
     command.extend(
         [
             "-vf",
-            f"ass={ass_name}",
+            _ass_filter_value(ass_name, fonts_dir),
             "-c:v",
             encoder.name,
             *encoder.quality_args(preset, crf),
@@ -251,11 +312,16 @@ def render_hard(
     has_audio: bool = True,
     ffmpeg_path: str = "ffmpeg",
     ffprobe_path: str | None = None,
+    fonts_dir: Path | str | None = None,
     runner: ProcessRunner | None = None,
     is_cancelled: Callable[[], bool] | None = None,
     on_progress: Callable[[float], None] | None = None,
 ) -> RenderResult:
-    """Burn ASS subtitles into the video using a relative ASS path."""
+    """Burn ASS subtitles into the video using a relative ASS path.
+
+    ``fonts_dir`` is forwarded to the ``ass`` filter's ``fontsdir`` option so
+    the managed font under ``<data>/fonts`` resolves during subtitle rendering.
+    """
 
     workdir = output_path.parent
     workdir.mkdir(parents=True, exist_ok=True)
@@ -292,6 +358,7 @@ def render_hard(
         audio_override=audio_override,
         has_audio=has_audio,
         ffmpeg_path=ffmpeg_path,
+        fonts_dir=fonts_dir,
     )
     _run_render(
         command,

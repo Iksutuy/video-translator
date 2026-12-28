@@ -100,9 +100,32 @@ def test_ffmpeg_catalog_uses_ffmpeg_static_ffmpeg_and_ffprobe_gz() -> None:
 def test_download_host_whitelists() -> None:
     expected_hosts = {"github.com", "release-assets.githubusercontent.com"}
     assert expected_hosts == catalog.TOOL_DOWNLOAD_HOSTS
+    assert {"raw.githubusercontent.com"} == catalog.FONT_DOWNLOAD_HOSTS
+    assert "raw.githubusercontent.com" not in catalog.TOOL_DOWNLOAD_HOSTS
+    assert "github.com" not in catalog.FONT_DOWNLOAD_HOSTS
     assert "huggingface.co" in catalog.MODEL_DOWNLOAD_HOSTS
     assert "evil.example" not in catalog.TOOL_DOWNLOAD_HOSTS
+    assert "evil.example" not in catalog.FONT_DOWNLOAD_HOSTS
     assert "evil.example" not in catalog.MODEL_DOWNLOAD_HOSTS
+
+
+def test_managed_font_catalog_is_pinned() -> None:
+    font = catalog.MANAGED_FONT
+    assert font.name == "NotoSansCJKsc-Regular.otf"
+    assert font.family == "Noto Sans CJK SC"
+    assert font.url == (
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/"
+        "f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/SimplifiedChinese/"
+        "NotoSansCJKsc-Regular.otf"
+    )
+    assert font.size_bytes == 16_437_364
+    assert font.sha256 == (
+        "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+    )
+    assert font.license == "OFL-1.1"
+    parsed_host = font.url.split("/")[2]
+    assert parsed_host in catalog.FONT_DOWNLOAD_HOSTS
+    assert parsed_host not in catalog.TOOL_DOWNLOAD_HOSTS
 
 
 def test_whisper_model_catalog_pins_revisions_sizes_and_lfs_hashes() -> None:

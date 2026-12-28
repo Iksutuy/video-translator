@@ -20,8 +20,9 @@ YouTube / 哔哩哔哩链接
 ```
 
 - **跨平台**：Windows / macOS / Linux 原生运行（Python + 浏览器），Docker Compose 作为可选的服务器 / NAS 部署方式。
-- **云优先**：ASR/VTT 生成、字幕翻译、TTS 默认调用云平台；本地模型是可选加速 / 离线方案。
+- **云优先**：ASR/VTT 生成、字幕翻译、TTS 默认调用云平台；本地模型是可选加速 / 离线方案。百炼云 ASR/TTS 的模型目录通过原生 `/api/v1/models` 按模态发现；平台白名单网络请求对代理 fake-IP 做窄范围兼容，危险地址仍拒绝。
 - **本地 GPU 可选**：有 NVIDIA CUDA 时可加速 faster-whisper；ffmpeg 在 MVP 中自动选择 NVENC（`h264_nvenc`）或 VideoToolbox（`h264_videotoolbox`），失败则显式回退 `libx264`；QSV / AMF / VAAPI 放入后续路线。没有 GPU 时自动使用云 ASR + CPU 编码。
+- **环境修复与预检缓存**：环境状态由 `runtime.status` 以 30 秒有界缓存 + single-flight 提供，`?refresh=1`/`?force=1` 强制刷新；检查携带 `applicable` 与受控 `repair` 元数据，`POST /environment/repair` 仅安装/启用目录中的固定工具、受管字体或创建数据目录，硬件项返回手动说明。硬字幕使用受管字体目录 `fontsdir`。
 - **本地 ASR 多家族**：faster-whisper（Whisper 固定快照，可用 CUDA）与 sherpa-onnx（X-ASR、SenseVoice、Qwen3-ASR，CPU）共用 `vidtrans.runtime.catalog` 目录；`AsrService` 按模型类型选择 provider，任务可在本地模式下用 `asr_model` 覆盖设置默认；`local_asr.cpu_threads` 统一控制推理线程。模型下载/删除/推理通过 `<data>/models/.locks/` 跨进程锁与模型租约协调，推理期间禁止删除/更新；运行环境状态操作使用独立跨进程锁。
 - **TTS 可选**：默认关闭；开启后可生成替换原声或混合原声的配音轨。MVP 不做多角色 / 语音克隆。
 - **前端**：波普风格 + Material 3 配色（完整规范见 [ui-design.md](ui-design.md)）。

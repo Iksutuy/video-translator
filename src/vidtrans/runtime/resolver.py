@@ -24,8 +24,9 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -42,6 +43,16 @@ TOOL_NAMES = frozenset({"yt-dlp", "ffmpeg", "ffprobe"})
 _STATE_TOOL = {"yt-dlp": "yt-dlp", "ffmpeg": "ffmpeg", "ffprobe": "ffmpeg"}
 _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 _PROBE_TIMEOUT_S = 15.0
+
+# Cached frozen hidden-CLI executability verdicts keyed by
+# (command, path, runner id); the runner reference is retained so a new
+# injected runner can never reuse a stale id and receive another runner's
+# cached verdict.  Production runs with ``runner=None`` and pays the spawn once.
+_frozen_ytdlp_probe_cache: dict[
+    tuple[tuple[str, ...], str | None, int],
+    tuple[Runner | None, tuple[bool, str | None, str]],
+] = {}
+_frozen_ytdlp_probe_lock = threading.Lock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +76,35 @@ class ResolvedTool:
     ok: bool = True
     message: str = ""
     version: str | None = None
+
+
+@dataclass(slots=True)
+class ToolProbe:
+    """Result of probing one resolved runtime tool during environment checks.
+
+    Attributes:
+        tool: Logical tool name (``yt-dlp``, ``ffmpeg`` or ``ffprobe``).
+        ok: Whether the resolved candidate executed/probed successfully.
+        version: Parsed version string on success (empty otherwise).
+        message: Failure reason when ``ok`` is false.
+        path: Resolved executable/module path.
+        source: Resolution source enum (``env``, ``managed``, ``dev``, ...).
+    """
+
+    tool: str
+    ok: bool
+    version: str = ""
+    message: str = ""
+    path: str | None = None
+    source: str = "missing"
+
+
+@dataclass(slots=True)
+class ProbeSnapshot:
+    """Probe results shared between ``collect_checks`` and tool status."""
+
+    tools: dict[str, ToolProbe] = field(default_factory=dict)
+    probe_count: int = 0
 
 
 def _repo_root() -> Path:
@@ -444,6 +484,84 @@ def probe_version(
     if not version:
         return False, None, f"{tool} version output unavailable"
     return True, version, ""
+
+
+def bundled_ytdlp_version() -> str | None:
+    """Return the in-process ``yt-dlp`` distribution version, if available.
+
+    The dev/frozen bundled module can report its version from package metadata
+    without spawning a second Python process; ``None`` signals callers to fall
+    back to the subprocess ``--version`` probe.
+    """
+
+    try:
+        from importlib import metadata as importlib_metadata
+
+        value = importlib_metadata.version("yt-dlp")
+    except Exception:  # noqa: BLE001 - missing metadata/broken install -> fallback
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def reset_frozen_ytdlp_cache() -> None:
+    """Clear cached frozen ``_ytdlp`` executability verdicts (tests)."""
+
+    with _frozen_ytdlp_probe_lock:
+        _frozen_ytdlp_probe_cache.clear()
+
+
+def _probe_frozen_ytdlp_once(
+    resolved: ResolvedTool, *, runner: Runner | None = None
+) -> tuple[bool, str | None, str]:
+    """Probe the frozen hidden ``_ytdlp`` CLI once per process/runner.
+
+    The frozen bundle runs ``sys.executable _ytdlp --version`` to prove the
+    bundled module and hidden CLI are executable; the verdict (success or
+    failure) is cached so later preflights avoid the spawn.  Normalised
+    metadata is not trusted until this executability check succeeds.
+    """
+
+    key = (resolved.command, resolved.path, id(runner))
+    with _frozen_ytdlp_probe_lock:
+        cached = _frozen_ytdlp_probe_cache.get(key)
+        if cached is not None and cached[0] is runner:
+            return cached[1]
+    result = probe_version("yt-dlp", resolved.command, runner=runner)
+    with _frozen_ytdlp_probe_lock:
+        _frozen_ytdlp_probe_cache[key] = (runner, result)
+    return result
+
+
+def probe_ytdlp_version(
+    resolved: ResolvedTool, *, runner: Runner | None = None
+) -> tuple[bool, str | None, str]:
+    """Probe a resolved yt-dlp candidate without unnecessary subprocesses.
+
+    Args:
+        resolved: Resolved yt-dlp candidate (managed/bundled binary, PATH or
+            the in-process dev/frozen module).
+        runner: Injectable subprocess runner used for binary/fallback probes.
+
+    Returns:
+        ``(ok, version, message)``.  The non-frozen dev module uses
+        ``importlib.metadata`` (fast, no spawn; subprocess fallback when
+        metadata is unavailable).  The frozen dev module verifies the hidden
+        ``_ytdlp`` CLI with one real subprocess probe cached per process (so a
+        broken runtime cannot pass on metadata alone; later probes are fast).
+        Managed/PATH/bundled binaries always execute ``--version``.
+    """
+
+    if resolved.source == "dev":
+        if getattr(sys, "frozen", False):
+            ok, version, message = _probe_frozen_ytdlp_once(resolved, runner=runner)
+            if ok and version:
+                return True, version, ""
+            return False, None, message or "yt-dlp failed"
+        version = bundled_ytdlp_version()
+        if version:
+            return True, version, ""
+    return probe_version("yt-dlp", resolved.command, runner=runner)
 
 
 def _run_ffmpeg_flag_probe(
