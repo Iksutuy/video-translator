@@ -12,16 +12,22 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from vidtrans import __version__
 from vidtrans.config import Settings, load_settings
+from vidtrans.runtime import catalog
 from vidtrans.runtime.resolver import (
+    ProbeSnapshot,
+    ResolvedTool,
+    ToolProbe,
     probe_encoders,
     probe_filters,
     probe_version,
+    probe_ytdlp_version,
     resolve_ffmpeg,
     resolve_ffprobe,
     resolve_ytdlp,
@@ -268,17 +274,19 @@ def _ytdlp_probe(
     runner: Runner | None = None,
     env: Mapping[str, str] | None = None,
 ) -> tuple[bool, str]:
-    """Resolve yt-dlp and execute its ``--version`` command.
+    """Resolve yt-dlp and probe its version (metadata fast path for dev builds).
 
     Returns:
-        ``(ok, version_or_error)``; this executes the resolved runner instead
-        of only checking that the ``yt_dlp`` Python module is importable.
+        ``(ok, version_or_error)``.  The in-process dev/frozen module reports
+        its version from package metadata without spawning a subprocess; managed
+        and bundled binaries still execute ``--version``, falling back to the
+        subprocess probe when metadata is unavailable.
     """
 
     resolved = resolve_ytdlp(settings, env=env)
     if not resolved.command:
         return False, resolved.message or "yt-dlp not found"
-    ok, version, message = probe_version("yt-dlp", resolved.command, runner=runner)
+    ok, version, message = probe_ytdlp_version(resolved, runner=runner)
     if ok and version:
         return True, version
     return False, message or "yt-dlp failed"
@@ -294,18 +302,27 @@ def _check(
     detail: str = "",
     path: str | None = None,
     source: str | None = None,
+    applicable: bool = True,
 ) -> dict[str, Any]:
-    """Build one environment check entry (name/label/ok/required/value/...)."""
+    """Build one environment check entry (name/label/ok/required/...).
+
+    ``applicable`` marks platform/hardware capability checks that do not apply
+    to the current host (for example VideoToolbox off macOS); such checks keep
+    their raw capability ``ok`` value but are excluded from failure aggregation.
+    ``repair`` is filled in by :func:`_attach_repair_metadata` after collection.
+    """
 
     return {
         "name": name,
         "label": label or name,
         "ok": bool(ok),
         "required": required,
+        "applicable": bool(applicable),
         "value": value,
         "detail": detail,
         "path": path,
         "source": source or ("path" if ok else "missing"),
+        "repair": None,
     }
 
 
@@ -330,6 +347,335 @@ def _probe_binary_version(
     return False, failure, failure
 
 
+def _effective_font_dirs(
+    settings: Settings,
+    platform: str | None,
+    font_dirs: Sequence[Path] | None,
+) -> list[Path]:
+    """Return font search directories with ``<data>/fonts`` always appended."""
+
+    from vidtrans.runtime.fonts import managed_fonts_dir
+
+    resolved_platform = platform or sys.platform
+    managed_dir = managed_fonts_dir(settings)
+    if font_dirs is None:
+        return [*_platform_font_dirs(resolved_platform), managed_dir]
+    return [*font_dirs, managed_dir]
+
+
+def _resolve_font_match(
+    settings: Settings,
+    *,
+    platform: str | None = None,
+    font_dirs: Sequence[Path] | None = None,
+    registry_entries: Sequence[tuple[str, str]] | None = None,
+) -> tuple[FontMatch | None, str]:
+    """Resolve the installed CJK font and validate a matched managed font.
+
+    Returns ``(match, managed_problem)``.  When the selected match is the
+    pinned managed font file, its size/SHA-256/manifest are verified; a
+    corrupted managed font is treated as missing (``match=None``) with a
+    diagnostic in ``managed_problem`` so the check fails and offers a
+    ``download_font`` repair.
+    """
+
+    from vidtrans.runtime.fonts import (
+        installed_font_path,
+        managed_fonts_dir,
+        validate_managed_font,
+    )
+
+    search_dirs = _effective_font_dirs(settings, platform, font_dirs)
+    match = find_installed_font(
+        settings.font_name,
+        platform=platform,
+        font_dirs=search_dirs,
+        registry_entries=registry_entries,
+    )
+    if match is None:
+        return None, ""
+    try:
+        is_managed = (
+            Path(match.path).resolve() == installed_font_path(settings).resolve()
+        )
+    except OSError:
+        is_managed = False
+    if is_managed:
+        ok, message = validate_managed_font(settings)
+        if not ok:
+            # A corrupt/unregistered managed font must not block a valid
+            # platform fallback; retry without the managed directory.
+            managed_dir = managed_fonts_dir(settings)
+            try:
+                managed_resolved = managed_dir.resolve()
+                fallback_dirs = [
+                    directory
+                    for directory in search_dirs
+                    if directory.resolve() != managed_resolved
+                ]
+            except OSError:
+                fallback_dirs = [
+                    directory for directory in search_dirs if directory != managed_dir
+                ]
+            fallback_match = find_installed_font(
+                settings.font_name,
+                platform=platform,
+                font_dirs=fallback_dirs,
+                registry_entries=registry_entries,
+            )
+            if fallback_match is not None:
+                return fallback_match, message
+            return None, message
+    return match, ""
+
+
+def resolve_subtitle_font(
+    settings: Settings,
+    *,
+    platform: str | None = None,
+    font_dirs: Sequence[Path] | None = None,
+    registry_entries: Sequence[tuple[str, str]] | None = None,
+) -> FontMatch | None:
+    """Return the installed CJK font (fallback-aware) used for rendering.
+
+    Searches the same directories as the environment font check (platform font
+    directories plus ``<data>/fonts``) and validates a matched managed font, so
+    the family passed to ASS matches the family that actually satisfied the
+    check (including a platform fallback when the requested family is absent).
+    """
+
+    return _resolve_font_match(
+        settings,
+        platform=platform,
+        font_dirs=font_dirs,
+        registry_entries=registry_entries,
+    )[0]
+
+
+def _ytdlp_probe_result(
+    ytdlp_probe: Callable[[], tuple[bool, str]] | None,
+    resolved: ResolvedTool,
+    run: Runner,
+) -> tuple[bool, Any, str]:
+    """Probe yt-dlp once and return ``(ok, value, detail)`` for the check row.
+
+    An injected ``ytdlp_probe`` overrides the resolver (tests).  Otherwise the
+    resolved candidate is probed via :func:`probe_ytdlp_version`, which reads
+    package metadata for the in-process dev/frozen module and executes
+    ``--version`` for binaries (or as a fallback when metadata is missing).
+    """
+
+    if ytdlp_probe is not None:
+        ytdlp_ok, ytdlp_value = ytdlp_probe()
+        ytdlp_detail = "" if ytdlp_ok else str(ytdlp_value)
+        return bool(ytdlp_ok), ytdlp_value, ytdlp_detail
+    if not resolved.command:
+        value = resolved.message or "yt-dlp not found"
+        return False, value, str(value)
+    ok, version, message = probe_ytdlp_version(resolved, runner=run)
+    if ok and version:
+        return True, version, ""
+    value = message or "yt-dlp failed"
+    return False, value, str(value)
+
+
+def _cuda_probe_result(cuda_check: Callable[[], bool]) -> tuple[bool, Any, str, bool]:
+    """Run the CUDA probe; return ``(available, value, detail, probe_failed)``.
+
+    A ``False`` result means no usable CUDA device was found (unavailable),
+    while an exception means the probe itself failed; callers distinguish the
+    two for applicability/repair hints.  Detection errors never escape.
+    """
+
+    try:
+        available = bool(cuda_check())
+        return available, available, "", False
+    except Exception as exc:  # noqa: BLE001 - detection must never crash the check
+        return False, str(exc), str(exc), True
+
+
+def _tool_probe(
+    tool: str,
+    ok: bool,
+    value: Any,
+    detail: str,
+    resolved: ResolvedTool,
+) -> ToolProbe:
+    """Build one snapshot entry from a check probe result and resolution."""
+
+    if ok:
+        return ToolProbe(
+            tool=tool,
+            ok=True,
+            version=str(value) if value is not None else "",
+            message="",
+            path=resolved.path,
+            source=resolved.source,
+        )
+    return ToolProbe(
+        tool=tool,
+        ok=False,
+        version="",
+        message=detail or str(value or ""),
+        path=resolved.path,
+        source=resolved.source,
+    )
+
+
+def _repair_entry(
+    kind: str,
+    label: str,
+    *,
+    target: str | None = None,
+    hint: str | None = None,
+) -> dict[str, Any]:
+    """Build one check ``repair`` DTO (kind/label/target/hint)."""
+
+    return {"kind": kind, "label": label, "target": target, "hint": hint}
+
+
+def _ffmpeg_override_repair() -> dict[str, Any]:
+    """Return the manual repair hint when ffmpeg resolution is overridden."""
+
+    return _repair_entry(
+        "manual",
+        "手动修复",
+        hint=(
+            "检测到 ffmpeg 路径通过环境变量或配置覆盖，自动修复不会生效；"
+            "请移除覆盖或手动修复后重试。"
+        ),
+    )
+
+
+def _ffprobe_override_repair() -> dict[str, Any]:
+    """Return the manual repair hint when ffprobe resolution is overridden."""
+
+    return _repair_entry(
+        "manual",
+        "手动修复",
+        hint=(
+            "检测到 ffprobe 路径通过环境变量或配置覆盖，自动修复不会生效；"
+            "请移除覆盖或手动修复后重试。"
+        ),
+    )
+
+
+def _ytdlp_override_repair() -> dict[str, Any]:
+    """Return the manual repair hint when yt-dlp resolution is overridden."""
+
+    return _repair_entry(
+        "manual",
+        "手动修复",
+        hint=(
+            "检测到 yt-dlp 路径通过环境变量或配置覆盖，自动修复不会生效；"
+            "请移除覆盖或手动修复后重试。"
+        ),
+    )
+
+
+def _attach_repair_metadata(
+    checks: list[dict[str, Any]],
+    *,
+    platform_key: str,
+    ffmpeg_source: str,
+    ffprobe_source: str,
+    ytdlp_source: str,
+) -> None:
+    """Attach actionable ``repair`` metadata to failed applicable checks.
+
+    Only failed, applicable checks receive a repair action; passing or
+    non-applicable checks always carry ``repair=None``.  Hardware-only checks
+    get manual guidance instead of a fake automatic repair.  ffmpeg and ffprobe
+    overrides are tracked separately: a ``VIDTRANS_FFMPEG`` override does not
+    block repairing ffprobe (managed ffmpeg provides ffprobe) and a broken
+    ``VIDTRANS_FFPROBE`` override only makes the ffprobe check manual.
+    """
+
+    for check in checks:
+        name = str(check.get("name", ""))
+        if not check.get("applicable", True) or check.get("ok"):
+            check["repair"] = None
+            continue
+        repair: dict[str, Any] | None
+        if name in {"ffmpeg", "libass", "libx264"}:
+            repair = (
+                _ffmpeg_override_repair()
+                if ffmpeg_source == "env"
+                else _repair_entry("install_tool", "安装受管 ffmpeg", target="ffmpeg")
+            )
+        elif name == "ffprobe":
+            repair = (
+                _ffprobe_override_repair()
+                if ffprobe_source == "env"
+                else _repair_entry("install_tool", "安装受管 ffmpeg", target="ffmpeg")
+            )
+        elif name == "yt_dlp":
+            repair = (
+                _ytdlp_override_repair()
+                if ytdlp_source == "env"
+                else _repair_entry("install_tool", "安装受管 yt-dlp", target="yt-dlp")
+            )
+        elif name == "font":
+            repair = _repair_entry(
+                "download_font",
+                f"下载并安装 {catalog.MANAGED_FONT.family} 字体",
+                target=catalog.MANAGED_FONT.family,
+            )
+        elif name == "data_dir_writable":
+            repair = _repair_entry("ensure_dir", "创建数据目录")
+        elif name == "disk":
+            repair = _repair_entry(
+                "manual",
+                "释放磁盘空间",
+                hint="可用磁盘空间不足，请手动清理磁盘后重试。",
+            )
+        elif name == "memory":
+            repair = _repair_entry(
+                "manual",
+                "释放可用内存",
+                hint="可用内存不足，请关闭占用内存的程序后重试。",
+            )
+        elif name == "videotoolbox":
+            if platform_key != "darwin":
+                repair = None
+            elif ffmpeg_source == "env":
+                repair = _ffmpeg_override_repair()
+            elif ffmpeg_source == "managed":
+                repair = _repair_entry(
+                    "manual",
+                    "手动处理 VideoToolbox",
+                    hint=(
+                        "当前 ffmpeg 来自受管版本，重新安装相同版本无法启用 "
+                        "VideoToolbox；请手动检查 ffmpeg 编码器支持。"
+                    ),
+                )
+            else:
+                repair = _repair_entry(
+                    "install_tool", "安装受管 ffmpeg", target="ffmpeg"
+                )
+        elif name == "cuda":
+            repair = _repair_entry(
+                "manual",
+                "手动检查 CUDA",
+                hint=(
+                    "CUDA 检测失败，请检查显卡驱动与 CTranslate2 安装，"
+                    "或手动处理后重试。"
+                ),
+            )
+        elif name == "nvenc":
+            repair = _repair_entry(
+                "manual",
+                "手动检查 NVENC",
+                hint=(
+                    "已检测到可用 CUDA 设备，但 ffmpeg 未提供 h264_nvenc 编码器；"
+                    "请安装或更新支持 NVENC 的 ffmpeg，或手动处理后重试。"
+                ),
+            )
+        else:
+            repair = _repair_entry("manual", "手动修复", hint="无法自动修复，请手动处理后重试。")
+        check["repair"] = repair
+
+
 def collect_checks(
     settings: Settings,
     *,
@@ -342,32 +688,99 @@ def collect_checks(
     ytdlp_probe: Callable[[], tuple[bool, str]] | None = None,
     disk_usage_probe: Callable[[Path], DiskUsage] | None = None,
     memory_probe: Callable[[], MemoryStatus] | None = None,
+    probe_snapshot: ProbeSnapshot | None = None,
+    probe_executor: Executor | None = None,
 ) -> dict[str, Any]:
     """Collect environment checks without raising on missing tools.
 
     Required checks are ffmpeg, ffprobe, libass, libx264, yt-dlp, a writable
     data directory, free disk, available memory and a CJK font; they decide
-    ``ok``. CPU, CUDA, NVENC and VideoToolbox are optional capability reports.
-    Binaries are resolved through :mod:`vidtrans.runtime.resolver` and the
-    resolved yt-dlp is executed (``--version``) instead of only checking that
-    the Python module is importable.
+    ``ok``. CPU, CUDA, NVENC and VideoToolbox are optional capability reports;
+    checks carry ``applicable`` (platform/hardware applicability) and ``repair``
+    metadata (actionable repair or manual hint for failed applicable checks).
+
+    Independent probes (ffmpeg/ffprobe versions, filters, encoders, yt-dlp and
+    CUDA) run concurrently on a thread pool while checks are assembled in a
+    deterministic order; callers may inject ``probe_executor``.  Probe results
+    are recorded in ``probe_snapshot`` so the status builder can reuse them
+    without spawning the tools a second time.  The managed font directory
+    ``<data>/fonts`` is always appended to the scanned font directories.
     """
 
     run = runner or subprocess.run
     cuda_check = cuda_probe or _cuda_probe
     disk_check = disk_usage_probe or _disk_usage_probe
     memory_check = memory_probe or _memory_probe
+    snapshot = probe_snapshot if probe_snapshot is not None else ProbeSnapshot()
     checks: list[dict[str, Any]] = []
     warnings: list[str] = []
+    resolved_platform = platform or sys.platform
+    platform_key = _platform_key(resolved_platform)
+    is_darwin = platform_key == "darwin"
 
     ffmpeg_res = resolve_ffmpeg(settings, env=env)
     ffprobe_res = resolve_ffprobe(settings, env=env)
-    ffmpeg_ok, ffmpeg_value, ffmpeg_detail = _probe_binary_version(
-        run, "ffmpeg", ffmpeg_res.command
+    ytdlp_res = resolve_ytdlp(settings, env=env)
+
+    owns_executor = probe_executor is None
+    executor: Executor = (
+        probe_executor
+        if probe_executor is not None
+        else ThreadPoolExecutor(max_workers=6, thread_name_prefix="vidtrans-probe")
     )
-    ffprobe_ok, ffprobe_value, ffprobe_detail = _probe_binary_version(
-        run, "ffprobe", ffprobe_res.command
+    submitted = 0
+    try:
+        ffmpeg_future = executor.submit(
+            _probe_binary_version, run, "ffmpeg", ffmpeg_res.command
+        )
+        submitted += 1
+        ffprobe_future = executor.submit(
+            _probe_binary_version, run, "ffprobe", ffprobe_res.command
+        )
+        submitted += 1
+        filters_future = encoders_future = None
+        if ffmpeg_res.command:
+            filters_future = executor.submit(probe_filters, ffmpeg_res.command, runner=run)
+            submitted += 1
+            encoders_future = executor.submit(probe_encoders, ffmpeg_res.command, runner=run)
+            submitted += 1
+        ytdlp_future = executor.submit(_ytdlp_probe_result, ytdlp_probe, ytdlp_res, run)
+        submitted += 1
+        cuda_future = executor.submit(_cuda_probe_result, cuda_check)
+        submitted += 1
+
+        ffmpeg_ok, ffmpeg_value, ffmpeg_detail = ffmpeg_future.result()
+        ffprobe_ok, ffprobe_value, ffprobe_detail = ffprobe_future.result()
+        if filters_future is not None and encoders_future is not None:
+            libass_ok, libass_message = filters_future.result()
+            encoders, encoder_error = encoders_future.result()
+        else:
+            libass_ok, libass_message = False, (ffmpeg_detail or ffmpeg_value)
+            encoders, encoder_error = None, (ffmpeg_detail or ffmpeg_value)
+        ytdlp_ok, ytdlp_value, ytdlp_detail = ytdlp_future.result()
+        cuda_ok, cuda_value, cuda_detail, cuda_probe_failed = cuda_future.result()
+    finally:
+        if owns_executor:
+            executor.shutdown(wait=True)
+    # nvenc applies only when a usable CUDA GPU is detected, independent of
+    # whether ffmpeg lists the encoder (so "GPU present, encoder missing" is an
+    # applicable optional failure rather than hidden).  A CUDA probe exception
+    # surfaces as an applicable failure too, while a clean "no device" result
+    # stays non-applicable.
+    nvenc_applicable = cuda_ok
+    cuda_applicable = cuda_ok or cuda_probe_failed
+
+    snapshot.probe_count = submitted
+    snapshot.tools["ffmpeg"] = _tool_probe(
+        "ffmpeg", ffmpeg_ok, ffmpeg_value, ffmpeg_detail, ffmpeg_res
     )
+    snapshot.tools["ffprobe"] = _tool_probe(
+        "ffprobe", ffprobe_ok, ffprobe_value, ffprobe_detail, ffprobe_res
+    )
+    snapshot.tools["yt-dlp"] = _tool_probe(
+        "yt-dlp", ytdlp_ok, ytdlp_value, ytdlp_detail, ytdlp_res
+    )
+
     checks.append(
         _check(
             "ffmpeg",
@@ -392,7 +805,6 @@ def collect_checks(
     )
 
     if ffmpeg_res.command:
-        libass_ok, libass_message = probe_filters(ffmpeg_res.command, runner=run)
         checks.append(
             _check(
                 "libass",
@@ -404,16 +816,15 @@ def collect_checks(
                 source=ffmpeg_res.source,
             )
         )
-        encoders, encoder_error = probe_encoders(ffmpeg_res.command, runner=run)
         if encoders is None:
-            detail = encoder_error or "ffmpeg encoders unavailable"
+            encoder_detail = encoder_error or "ffmpeg encoders unavailable"
             checks.append(
                 _check(
                     "libx264",
                     False,
                     False,
                     label="libx264",
-                    detail=detail,
+                    detail=encoder_detail,
                     path=ffmpeg_res.path,
                     source=ffmpeg_res.source,
                 )
@@ -425,7 +836,8 @@ def collect_checks(
                     False,
                     label="NVENC",
                     required=False,
-                    detail=detail,
+                    applicable=nvenc_applicable,
+                    detail=encoder_detail,
                     path=ffmpeg_res.path,
                     source=ffmpeg_res.source,
                 )
@@ -437,13 +849,16 @@ def collect_checks(
                     False,
                     label="VideoToolbox",
                     required=False,
-                    detail=detail,
+                    applicable=is_darwin,
+                    detail=encoder_detail,
                     path=ffmpeg_res.path,
                     source=ffmpeg_res.source,
                 )
             )
         else:
             has_x264 = "libx264" in encoders
+            has_nvenc = "h264_nvenc" in encoders
+            has_videotoolbox = "h264_videotoolbox" in encoders
             checks.append(
                 _check(
                     "libx264",
@@ -458,10 +873,11 @@ def collect_checks(
             checks.append(
                 _check(
                     "nvenc",
-                    "h264_nvenc" in encoders,
-                    "h264_nvenc" in encoders,
+                    has_nvenc,
+                    has_nvenc,
                     label="NVENC",
                     required=False,
+                    applicable=nvenc_applicable,
                     path=ffmpeg_res.path,
                     source=ffmpeg_res.source,
                 )
@@ -469,10 +885,11 @@ def collect_checks(
             checks.append(
                 _check(
                     "videotoolbox",
-                    "h264_videotoolbox" in encoders,
-                    "h264_videotoolbox" in encoders,
+                    has_videotoolbox,
+                    has_videotoolbox,
                     label="VideoToolbox",
                     required=False,
+                    applicable=is_darwin,
                     path=ffmpeg_res.path,
                     source=ffmpeg_res.source,
                 )
@@ -508,6 +925,7 @@ def collect_checks(
                 False,
                 label="NVENC",
                 required=False,
+                applicable=nvenc_applicable,
                 detail=detail,
                 path=ffmpeg_res.path,
                 source=ffmpeg_res.source,
@@ -520,31 +938,13 @@ def collect_checks(
                 False,
                 label="VideoToolbox",
                 required=False,
+                applicable=is_darwin,
                 detail=detail,
                 path=ffmpeg_res.path,
                 source=ffmpeg_res.source,
             )
         )
 
-    ytdlp_res = resolve_ytdlp(settings, env=env)
-    if ytdlp_probe is not None:
-        ytdlp_ok, ytdlp_value = ytdlp_probe()
-        ytdlp_detail = "" if ytdlp_ok else str(ytdlp_value)
-    elif not ytdlp_res.command:
-        ytdlp_ok = False
-        ytdlp_value = ytdlp_res.message or "yt-dlp not found"
-        ytdlp_detail = str(ytdlp_value)
-    else:
-        ytdlp_ok, ytdlp_version, ytdlp_message = probe_version(
-            "yt-dlp", ytdlp_res.command, runner=run
-        )
-        if ytdlp_ok and ytdlp_version:
-            ytdlp_value = ytdlp_version
-            ytdlp_detail = ""
-        else:
-            ytdlp_ok = False
-            ytdlp_value = ytdlp_message or "yt-dlp failed"
-            ytdlp_detail = str(ytdlp_value)
     checks.append(
         _check(
             "yt_dlp",
@@ -636,8 +1036,8 @@ def collect_checks(
     )
 
     requested_font = settings.font_name
-    font_match = find_installed_font(
-        requested_font,
+    font_match, managed_font_problem = _resolve_font_match(
+        settings,
         platform=platform,
         font_dirs=font_dirs,
         registry_entries=registry_entries,
@@ -647,6 +1047,14 @@ def collect_checks(
         warnings.append(
             f"Configured font '{requested_font}' not found; falling back to '{font_match.family}'."
         )
+    if font_match is None:
+        font_detail = (
+            f"managed font invalid: {managed_font_problem}"
+            if managed_font_problem
+            else f"font not found: {requested_font}"
+        )
+    else:
+        font_detail = ""
     checks.append(
         _check(
             "font",
@@ -658,7 +1066,7 @@ def collect_checks(
                 "fallback": fallback,
             },
             label="CJK font",
-            detail="" if font_match else f"font not found: {requested_font}",
+            detail=font_detail,
             path=font_match.path if font_match else None,
             source=_host_source(font_match is not None),
         )
@@ -683,28 +1091,32 @@ def collect_checks(
         )
     )
 
-    try:
-        cuda_available = bool(cuda_check())
-        cuda_value: Any = cuda_available
-        cuda_detail = ""
-    except Exception as exc:  # noqa: BLE001 - detection must never crash the check
-        cuda_available = False
-        cuda_value = str(exc)
-        cuda_detail = str(exc)
     checks.append(
         _check(
             "cuda",
-            cuda_available,
+            cuda_ok,
             cuda_value,
             label="CUDA",
             required=False,
+            applicable=cuda_applicable,
             detail=cuda_detail,
             path=None,
-            source=_host_source(cuda_available),
+            source=_host_source(cuda_ok),
         )
     )
 
-    required_failures = [item["name"] for item in checks if item["required"] and not item["ok"]]
+    _attach_repair_metadata(
+        checks,
+        platform_key=platform_key,
+        ffmpeg_source=ffmpeg_res.source,
+        ffprobe_source=ffprobe_res.source,
+        ytdlp_source=ytdlp_res.source,
+    )
+    required_failures = [
+        item["name"]
+        for item in checks
+        if item["required"] and item["applicable"] and not item["ok"]
+    ]
     return {
         "ok": not required_failures,
         "required_failures": required_failures,

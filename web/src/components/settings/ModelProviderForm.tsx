@@ -78,6 +78,26 @@ function toModelOptions(entries: PresetModelEntry[]): Array<{ value: string; lab
 }
 
 /**
+ * Build the aria-live summary label for a model-discovery response.
+ * Remote TTS catalogs carry voices from the backend preset, so the label says
+ * so instead of implying the voices were fetched from the server.
+ *
+ * @param providerKey Capability that was queried.
+ * @param fetched Last discovery result.
+ * @returns Chinese summary text for the result panel.
+ */
+function fetchedSummary(providerKey: ModelCapability, fetched: FetchedCatalog): string {
+  const voiceCount = fetched.voices.length;
+  if (fetched.source === "preset") {
+    return `已使用预设列表（${fetched.models.length} 个模型${voiceCount ? `、${voiceCount} 个音色` : ""}）`;
+  }
+  if (providerKey === "tts_cloud" && voiceCount > 0) {
+    return `已从服务端获取 ${fetched.models.length} 个模型，音色来自预设（${voiceCount} 个）`;
+  }
+  return `已从服务端获取 ${fetched.models.length} 个模型${voiceCount ? `、${voiceCount} 个音色` : ""}`;
+}
+
+/**
  * One cloud provider form (LLM / ASR / TTS) with preset selection, workspace
  * field, remote model discovery and manual overrides. Selecting a preset
  * prefills base URL, provider id, model and (for TTS) voices; secrets stay
@@ -165,6 +185,7 @@ export function ModelProviderForm({ providerKey, form, presets }: ModelProviderF
   const handleFetchModels = async () => {
     setFetching(true);
     setFetchError(null);
+    setFetched(null);
     try {
       const payload: ModelFetchRequest = {
         capability: providerKey,
@@ -195,11 +216,11 @@ export function ModelProviderForm({ providerKey, form, presets }: ModelProviderF
   const fetchedVoices = fetched?.voices ?? [];
   const modelSelectOptions = withCurrent(toModelOptions(fetchedModels), draft.model);
   const voiceSelectOptions = withCurrent(toModelOptions(fetchedVoices), form.drafts.tts_cloud.default_voice);
-  const sourceLabel = fetched
-    ? fetched.source === "remote"
-      ? `已从服务端获取 ${fetched.models.length} 个模型${fetched.voices.length ? `、${fetched.voices.length} 个音色` : ""}`
-      : `已使用预设列表（${fetched.models.length} 个模型${fetched.voices.length ? `、${fetched.voices.length} 个音色` : ""}）`
-    : "";
+  const sourceLabel = fetched ? fetchedSummary(providerKey, fetched) : "";
+  const fetchHint =
+    providerKey === "tts_cloud"
+      ? "按当前服务商、地址与密钥获取模型列表；音色沿用预设，失败时回退预设列表。"
+      : "按当前服务商、地址与密钥拉取模型列表；失败时回退预设列表。";
 
   return (
     <ProviderCard
@@ -272,7 +293,7 @@ export function ModelProviderForm({ providerKey, form, presets }: ModelProviderF
           自动获取模型
         </Button>
         <span className="text-pop-label text-on-surface-variant">
-          按当前服务商、地址与密钥拉取模型/音色；失败时回退预设列表。
+          {fetchHint}
         </span>
       </div>
       {fetched ? (
@@ -352,7 +373,7 @@ export function ModelProviderForm({ providerKey, form, presets }: ModelProviderF
                   ? undefined
                   : "请选择音色"
               }
-              helperText="从自动获取的结果中选择，或在上方手动填写音色 ID。"
+              helperText="从预设音色列表中选择，或在上方手动填写音色 ID。"
             />
           ) : null}
           <TextField

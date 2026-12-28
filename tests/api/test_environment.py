@@ -69,7 +69,9 @@ def test_environment_and_preflight_return_status(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        environment_router, "build_environment_status", lambda _settings: _status_stub()
+        environment_router,
+        "get_environment_status",
+        lambda _settings, **_kwargs: _status_stub(),
     )
     client = _make_client(settings)
     data = client.get("/api/v1/environment")
@@ -87,8 +89,8 @@ def test_preflight_environment_and_mutations_require_auth(
     status_calls: list[Any] = []
     monkeypatch.setattr(
         environment_router,
-        "build_environment_status",
-        lambda _settings: status_calls.append(True) or _status_stub(),
+        "get_environment_status",
+        lambda _settings, **_kwargs: status_calls.append(True) or _status_stub(),
     )
     monkeypatch.setattr(environment_router, "install_tool", lambda *a, **k: "2026.12.12")
     client = _make_client(_auth_settings(tmp_path))
@@ -130,7 +132,9 @@ def test_tool_and_model_mutations_call_runtime_and_return_status(
 ) -> None:
     calls: list[tuple[str, Any]] = []
     monkeypatch.setattr(
-        environment_router, "build_environment_status", lambda _settings: _status_stub()
+        environment_router,
+        "get_environment_status",
+        lambda _settings, **_kwargs: _status_stub(),
     )
     monkeypatch.setattr(
         environment_router,
@@ -212,7 +216,9 @@ def test_mutation_errors_map_to_api_status_codes(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        environment_router, "build_environment_status", lambda _settings: _status_stub()
+        environment_router,
+        "get_environment_status",
+        lambda _settings, **_kwargs: _status_stub(),
     )
 
     def bad_install(*_args: Any, **_kwargs: Any) -> str:
@@ -317,3 +323,186 @@ def test_model_mutation_lock_errors_map_to_validation_error(settings: Settings) 
     after = client.delete("/api/v1/environment/models/small")
     assert after.status_code == 404
     assert after.json()["code"] == "not_found"
+
+
+@pytest.fixture(autouse=True)
+def _clear_environment_status_cache() -> None:
+    runtime_status.clear_status_cache()
+    yield
+    runtime_status.clear_status_cache()
+
+
+def test_environment_cache_refresh_and_force(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def stub_build(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        calls.append(dict(kwargs))
+        payload = _status_stub()
+        payload["checked_at"] = f"2026-12-28T00:00:0{len(calls)}+00:00"
+        return payload
+
+    monkeypatch.setattr(runtime_status, "build_environment_status", stub_build)
+    client = _make_client(settings)
+
+    first = client.get("/api/v1/environment")
+    assert first.status_code == 200
+    assert first.json()["checked_at"].endswith("01+00:00")
+    second = client.get("/api/v1/environment/preflight")
+    assert second.status_code == 200
+    assert second.json() == first.json()
+    assert len(calls) == 1
+
+    refreshed = client.get("/api/v1/environment/preflight", params={"refresh": "1"})
+    assert refreshed.status_code == 200
+    assert refreshed.json()["checked_at"].endswith("02+00:00")
+    assert len(calls) == 2
+
+    forced = client.get("/api/v1/environment", params={"force": "1"})
+    assert forced.status_code == 200
+    assert forced.json()["checked_at"].endswith("03+00:00")
+    assert len(calls) == 3
+
+    cached = client.get("/api/v1/environment")
+    assert cached.status_code == 200
+    assert cached.json() == forced.json()
+    assert len(calls) == 3
+
+
+def test_mutations_invalidate_status_cache(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+
+    def stub_build(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        calls.append(1)
+        payload = _status_stub()
+        payload["checked_at"] = f"stub-{len(calls)}"
+        return payload
+
+    monkeypatch.setattr(runtime_status, "build_environment_status", stub_build)
+    monkeypatch.setattr(
+        environment_router, "install_tool", lambda *a, **k: "2026.12.12"
+    )
+    monkeypatch.setattr(
+        environment_router, "activate_tool", lambda *a, **k: "2026.12.12"
+    )
+    monkeypatch.setattr(
+        environment_router, "rollback_tool", lambda *a, **k: "2026.12.12"
+    )
+    monkeypatch.setattr(
+        environment_router, "delete_tool_version", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        environment_router,
+        "download_model",
+        lambda *a, **k: Path("/tmp/model"),
+    )
+    monkeypatch.setattr(environment_router, "delete_model", lambda *a, **k: None)
+    client = _make_client(settings)
+
+    assert client.get("/api/v1/environment").status_code == 200
+    assert client.get("/api/v1/environment").status_code == 200
+    assert len(calls) == 1
+    generation = runtime_status.status_cache_info()["generation"]
+
+    mutations = [
+        lambda: client.post(
+            "/api/v1/environment/tools/yt-dlp/install",
+            json={"version": "2026.12.12"},
+        ),
+        lambda: client.post(
+            "/api/v1/environment/tools/yt-dlp/activate",
+            json={"version": "2026.12.12"},
+        ),
+        lambda: client.post("/api/v1/environment/tools/yt-dlp/rollback"),
+        lambda: client.delete(
+            "/api/v1/environment/tools/yt-dlp/versions/2026.11.11"
+        ),
+        lambda: client.post("/api/v1/environment/models/small/download"),
+        lambda: client.delete("/api/v1/environment/models/small"),
+    ]
+    expected = 1
+    for mutation in mutations:
+        response = mutation()
+        assert response.status_code == 200, response.text
+        expected += 1
+        assert len(calls) == expected
+        assert client.get("/api/v1/environment").status_code == 200
+        assert len(calls) == expected
+
+    info = runtime_status.status_cache_info()
+    assert info["generation"] == generation + len(mutations)
+
+
+def test_repair_route_contract_auth_and_same_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[tuple[Settings, str | None]] = []
+    stub_response = {
+        "results": [{"check": "font", "status": "repaired", "message": "已修复"}],
+        "status": _status_stub(),
+    }
+
+    def fake_repair(settings_arg: Settings, check: str | None) -> dict[str, Any]:
+        captured.append((settings_arg, check))
+        return stub_response
+
+    monkeypatch.setattr(environment_router, "repair_environment", fake_repair)
+    client = _make_client(_auth_settings(tmp_path))
+
+    assert (
+        client.post("/api/v1/environment/repair", json={}).status_code == 401
+    )
+    login = client.post("/api/v1/auth/login", json={"password": "pw"})
+    assert login.status_code == 200
+
+    csrf = client.post(
+        "/api/v1/environment/repair",
+        json={},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert csrf.status_code == 403
+    assert csrf.json()["code"] == "csrf_rejected"
+
+    one_click = client.post(
+        "/api/v1/environment/repair",
+        json={"check": None},
+        headers={"Origin": "http://testserver"},
+    )
+    assert one_click.status_code == 200
+    assert one_click.json() == stub_response
+
+    single = client.post(
+        "/api/v1/environment/repair",
+        json={"check": "font"},
+        headers={"Origin": "http://testserver"},
+    )
+    assert single.status_code == 200
+    assert single.json() == stub_response
+
+    empty = client.post(
+        "/api/v1/environment/repair",
+        json={},
+        headers={"Origin": "http://testserver"},
+    )
+    assert empty.status_code == 200
+
+    assert [check for _settings, check in captured] == [None, "font", None]
+
+
+def test_repair_route_maps_unknown_check_to_validation_error(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise ValidationError("未知的环境检查项: nope")
+
+    monkeypatch.setattr(environment_router, "repair_environment", fail)
+    client = _make_client(settings)
+
+    response = client.post(
+        "/api/v1/environment/repair", json={"check": "nope"}
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "validation_error"

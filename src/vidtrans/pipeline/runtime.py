@@ -240,6 +240,25 @@ class RuntimeBackend:
             raise RenderError("找不到 ffmpeg/ffprobe，请安装并设置路径")
         return ffmpeg, ffprobe
 
+    def _render_font_name(self) -> str:
+        """Resolve the installed subtitle family for ASS rendering.
+
+        Uses the same fallback-aware font resolution as the environment check
+        (platform font directories plus the managed ``<data>/fonts``) so the
+        ASS ``Fontname`` matches the family that actually satisfied the check
+        even when the configured family is absent and a fallback is used.
+        Falls back to the configured family when resolution fails.
+        """
+
+        requested = self.settings.font_name
+        try:
+            from vidtrans.cli import resolve_subtitle_font
+
+            match = resolve_subtitle_font(self.settings)
+        except Exception:  # noqa: BLE001 - font probing must never break render
+            return requested
+        return match.family if match is not None else requested
+
     def render_hard(
         self,
         input_path: Path,
@@ -260,10 +279,11 @@ class RuntimeBackend:
             preset=options.encoder_preset,
             crf=options.crf,
             style_preset=options.style_preset,
-            font_name=self.settings.font_name,
+            font_name=self._render_font_name(),
             audio_override=audio_override,
             ffmpeg_path=ffmpeg,
             ffprobe_path=ffprobe,
+            fonts_dir=self.settings.data_path / "fonts",
             runner=self.runner,
             is_cancelled=is_cancelled,
             on_progress=on_progress,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -44,7 +45,9 @@ class FakeRunner:
         return subprocess.CompletedProcess(args, 1, "", "unexpected")
 
 
-def _report(*, optional_ok: bool = False) -> dict[str, Any]:
+def _report(
+    *, optional_ok: bool = False, optional_applicable: bool = True
+) -> dict[str, Any]:
     return {
         "ok": True,
         "required_failures": [],
@@ -55,20 +58,24 @@ def _report(*, optional_ok: bool = False) -> dict[str, Any]:
                 "label": "ffmpeg",
                 "ok": True,
                 "required": True,
+                "applicable": True,
                 "value": "6.1.1",
                 "detail": "",
                 "path": "/fake/ffmpeg",
                 "source": "env",
+                "repair": None,
             },
             {
                 "name": "cuda",
                 "label": "CUDA",
                 "ok": optional_ok,
                 "required": False,
+                "applicable": optional_applicable,
                 "value": optional_ok,
                 "detail": "" if optional_ok else "no cuda",
                 "path": None,
                 "source": "path" if optional_ok else "missing",
+                "repair": None,
             },
         ],
     }
@@ -292,3 +299,174 @@ def _missing(tool: str) -> Any:
     return ResolvedTool(
         tool=tool, source="missing", path=None, command=(), ok=False, message=f"{tool} not found"
     )
+
+
+def test_status_ok_ignores_non_applicable_optional_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(
+        cli,
+        "collect_checks",
+        lambda settings_arg, **kwargs: _report(
+            optional_ok=False, optional_applicable=False
+        ),
+    )
+    data = status.build_environment_status(settings, runner=FakeRunner(), env={})
+    assert data["required_ok"] is True
+    assert data["ok"] is True
+
+    monkeypatch.setattr(
+        cli,
+        "collect_checks",
+        lambda settings_arg, **kwargs: _report(
+            optional_ok=False, optional_applicable=True
+        ),
+    )
+    data = status.build_environment_status(settings, runner=FakeRunner(), env={})
+    assert data["required_ok"] is True
+    assert data["ok"] is False
+
+
+def test_status_required_failure_keeps_ok_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    report = _report(optional_ok=True)
+    report["checks"][0]["ok"] = False
+    report["required_failures"] = ["ffmpeg"]
+    monkeypatch.setattr(cli, "collect_checks", lambda settings_arg, **kwargs: report)
+
+    data = status.build_environment_status(settings, runner=FakeRunner(), env={})
+
+    assert data["required_ok"] is False
+    assert data["ok"] is False
+
+
+def test_preflight_probes_each_tool_exactly_once(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    fake_dir = tmp_path / "fake"
+    fake_dir.mkdir()
+    fake_ytdlp = fake_dir / "yt-dlp"
+    fake_ffmpeg = fake_dir / "ffmpeg"
+    fake_ffprobe = fake_dir / "ffprobe"
+    for fake_file in (fake_ytdlp, fake_ffmpeg, fake_ffprobe):
+        fake_file.write_text("fake")
+    env = {
+        "VIDTRANS_YTDLP": str(fake_ytdlp),
+        "VIDTRANS_FFMPEG": str(fake_ffmpeg),
+        "VIDTRANS_FFPROBE": str(fake_ffprobe),
+    }
+    runner = FakeRunner()
+
+    data = status.build_environment_status(
+        settings,
+        runner=runner,
+        env=env,
+        font_dirs=[],
+        cuda_probe=lambda: False,
+    )
+
+    calls = Counter(tuple(call) for call in runner.calls)
+    assert calls == {
+        (str(fake_ffmpeg), "-version"): 1,
+        (str(fake_ffprobe), "-version"): 1,
+        (str(fake_ffmpeg), "-hide_banner", "-filters"): 1,
+        (str(fake_ffmpeg), "-hide_banner", "-encoders"): 1,
+        (str(fake_ytdlp), "--version"): 1,
+    }
+    tools = {tool["id"]: tool for tool in data["tools"]}
+    assert tools["yt-dlp"]["current"]["ok"] is True
+    assert tools["yt-dlp"]["current"]["version"] == "2026.12.12"
+    assert tools["ffmpeg"]["current"]["ok"] is True
+    assert tools["ffmpeg"]["current"]["version"] == "6.1.1"
+    datetime.fromisoformat(data["checked_at"])
+
+
+def test_preflight_emits_structured_timing_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    events: list[tuple[str, dict[str, Any]]] = []
+    import vidtrans.logging as logging_module
+
+    monkeypatch.setattr(
+        logging_module,
+        "log_event",
+        lambda event, **fields: events.append((event, fields)),
+    )
+    monkeypatch.setattr(
+        cli,
+        "collect_checks",
+        lambda settings_arg, **kwargs: _report(optional_ok=True),
+    )
+
+    status.build_environment_status(settings, runner=FakeRunner(), env={})
+
+    preflight = [fields for event, fields in events if event == "environment.preflight"]
+    assert len(preflight) == 1
+    fields = preflight[0]
+    assert set(fields) == {"duration_ms", "probe_count", "ok", "checks"}
+    assert isinstance(fields["duration_ms"], (int, float))
+    assert fields["duration_ms"] >= 0
+    assert isinstance(fields["probe_count"], int)
+    assert fields["ok"] is True
+    assert fields["checks"] == 2
+    serialized = str(fields)
+    assert str(tmp_path) not in serialized
+    assert "/fake/" not in serialized
+
+
+def test_status_surfaces_applicable_gpu_failures(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    fake_dir = tmp_path / "fake"
+    fake_dir.mkdir()
+    fake_ytdlp = fake_dir / "yt-dlp"
+    fake_ffmpeg = fake_dir / "ffmpeg"
+    fake_ffprobe = fake_dir / "ffprobe"
+    for fake_file in (fake_ytdlp, fake_ffmpeg, fake_ffprobe):
+        fake_file.write_text("fake")
+    font_dir = tmp_path / "fonts"
+    font_dir.mkdir()
+    (font_dir / "NotoSansCJK-Regular.ttc").write_bytes(b"font")
+    env = {
+        "VIDTRANS_YTDLP": str(fake_ytdlp),
+        "VIDTRANS_FFMPEG": str(fake_ffmpeg),
+        "VIDTRANS_FFPROBE": str(fake_ffprobe),
+    }
+
+    nvenc_missing = status.build_environment_status(
+        settings,
+        runner=FakeRunner(),
+        env=env,
+        font_dirs=[font_dir],
+        cuda_probe=lambda: True,
+    )
+    checks = {item["name"]: item for item in nvenc_missing["checks"]}
+    assert nvenc_missing["required_ok"] is True
+    assert checks["cuda"]["ok"] is True
+    assert checks["nvenc"]["ok"] is False
+    assert checks["nvenc"]["applicable"] is True
+    assert nvenc_missing["ok"] is False
+
+    def failing_cuda() -> bool:
+        raise RuntimeError("cuda probe failed")
+
+    cuda_failed = status.build_environment_status(
+        settings,
+        runner=FakeRunner(),
+        env=env,
+        font_dirs=[font_dir],
+        cuda_probe=failing_cuda,
+    )
+    cuda_checks = {item["name"]: item for item in cuda_failed["checks"]}
+    assert cuda_failed["required_ok"] is True
+    assert cuda_checks["cuda"]["ok"] is False
+    assert cuda_checks["cuda"]["applicable"] is True
+    assert cuda_checks["cuda"]["repair"]["kind"] == "manual"
+    assert cuda_checks["nvenc"]["applicable"] is False
+    assert cuda_failed["ok"] is False

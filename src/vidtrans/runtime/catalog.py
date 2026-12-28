@@ -28,6 +28,8 @@ FFMPEG_STATIC_BASE = (
 
 # Hosts allowed for tool downloads (initial URL and any redirect target).
 TOOL_DOWNLOAD_HOSTS = frozenset({"github.com", "release-assets.githubusercontent.com"})
+# Hosts allowed for managed font downloads only (pinned raw GitHub URL below).
+FONT_DOWNLOAD_HOSTS = frozenset({"raw.githubusercontent.com"})
 # Hosts allowed for model downloads (Hugging Face Hub and its LFS CDNs).
 MODEL_DOWNLOAD_HOSTS = frozenset(
     {"huggingface.co", "hf.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.huggingface.co"}
@@ -160,6 +162,43 @@ class SherpaModelSpec:
 
 
 AsrModelSpec = WhisperModelSpec | SherpaModelSpec
+
+
+@dataclass(frozen=True, slots=True)
+class FontSpec:
+    """Pinned managed subtitle font asset.
+
+    Attributes:
+        name: Installed font filename under ``<data>/fonts/``.
+        family: Font family name matched by the environment font check.
+        url: HTTPS download URL on a whitelisted host.
+        sha256: Expected lowercase SHA-256 hex digest of the font file.
+        size_bytes: Expected exact size of the font file in bytes.
+        license: SPDX license identifier of the redistributed font.
+    """
+
+    name: str
+    family: str
+    url: str
+    sha256: str
+    size_bytes: int
+    license: str
+
+
+# Managed CJK subtitle font (Noto Sans CJK SC Regular, SIL Open Font License
+# 1.1).  Pinned to a commit, exact size and digest; update deliberately.
+MANAGED_FONT = FontSpec(
+    name="NotoSansCJKsc-Regular.otf",
+    family="Noto Sans CJK SC",
+    url=(
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/"
+        "f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/SimplifiedChinese/"
+        "NotoSansCJKsc-Regular.otf"
+    ),
+    sha256="2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+    size_bytes=16_437_364,
+    license="OFL-1.1",
+)
 
 
 def platform_key(system: str | None = None, machine: str | None = None) -> str:

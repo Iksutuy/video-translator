@@ -1,21 +1,34 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, getErrorMessage } from "../../api/client";
-import type { EnvironmentStatus, RuntimeSource } from "../../api/types";
+import type {
+  EnvironmentRepairResult,
+  EnvironmentRepairStatus,
+  EnvironmentStatus,
+  RuntimeSource,
+} from "../../api/types";
 import { asrModelKindLabel, formatModelLanguages } from "../../lib/asrModels";
+import {
+  failedOptionals,
+  failedRequired,
+  isApplicable,
+  isRepairableCheck,
+} from "../../lib/environmentChecks";
 import { formatBytes, formatCheckValue } from "../../lib/format";
+import { isReleaseActive, isReleaseInstalled } from "../../lib/runtimeTools";
 import {
   CheckIcon,
   DownloadIcon,
   MinusIcon,
   RefreshIcon,
+  SparklesIcon,
   TrashIcon,
   WarningIcon,
 } from "../icons";
 import { ErrorNotice, LoadingState } from "../Feedback";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
-import { Chip } from "../ui/Chip";
+import { Chip, type ChipTone } from "../ui/Chip";
 import { Dialog } from "../ui/Dialog";
 import { useToast } from "../ui/Toast";
 
@@ -38,6 +51,30 @@ function sourceLabel(source: RuntimeSource): string {
   return SOURCE_LABELS[source] ?? source;
 }
 
+const REPAIR_STATUS_LABELS: Record<EnvironmentRepairStatus, string> = {
+  repaired: "已修复",
+  failed: "修复失败",
+  manual: "需手动处理",
+  skipped: "已跳过",
+};
+
+const REPAIR_STATUS_TONES: Record<EnvironmentRepairStatus, ChipTone> = {
+  repaired: "success",
+  failed: "error",
+  manual: "warning",
+  skipped: "neutral",
+};
+
+/** Resolve a repair result status to its Chinese display label. */
+function repairStatusLabel(status: EnvironmentRepairStatus): string {
+  return REPAIR_STATUS_LABELS[status] ?? status;
+}
+
+/** Resolve a repair result status to its chip tone. */
+function repairStatusTone(status: EnvironmentRepairStatus): ChipTone {
+  return REPAIR_STATUS_TONES[status] ?? "neutral";
+}
+
 /** Props for {@link EnvironmentTab}. */
 export interface EnvironmentTabProps {
   /** Called after a successful tool/model mutation (capabilities may change). */
@@ -47,8 +84,10 @@ export interface EnvironmentTabProps {
 /**
  * 运行环境 tab: loads `GET /api/v1/environment` and renders checks, managed
  * tools (yt-dlp, ffmpeg/ffprobe) with install/activate/rollback/delete actions
- * and local ASR model downloads. Every mutation refreshes `GET /environment`
- * before updating the view; destructive deletes go through a confirm dialog.
+ * and local ASR model downloads. Every tool/model mutation force-refreshes
+ * `GET /environment`; repairs use the fresh status returned by the repair API
+ * and then revalidate through the cached endpoint. Destructive deletes go
+ * through a confirm dialog.
  */
 export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.Element {
   const { toast } = useToast();
@@ -59,18 +98,37 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [repairResults, setRepairResults] = useState<EnvironmentRepairResult[] | null>(null);
+  const requestSeq = useRef(0);
 
-  /** Fetch the environment status; `showLoading` shows the blocking spinner. */
-  const load = useCallback(async (showLoading: boolean) => {
+  /**
+   * Fetch the environment status. Responses superseded by a newer request or
+   * mutation are ignored so a slow refresh cannot overwrite fresh data.
+   *
+   * @param showLoading Show the blocking spinner while loading.
+   * @param force Bypass the backend probe cache (`?refresh=1`); used for explicit refresh/retry.
+   * @returns Whether the fetched status was applied.
+   */
+  const load = useCallback(async (showLoading: boolean, force = false): Promise<boolean> => {
+    const requestId = ++requestSeq.current;
     if (showLoading) {
       setLoading(true);
     }
     try {
-      const next = await api.getEnvironment();
+      const next = await api.getEnvironment(force);
+      if (requestId !== requestSeq.current) {
+        return false;
+      }
       setStatus(next);
       setError(null);
+      setActionError(null);
+      setRepairResults(null);
+      return true;
     } catch (loadError) {
-      setError(getErrorMessage(loadError));
+      if (requestId === requestSeq.current) {
+        setError(getErrorMessage(loadError));
+      }
+      return false;
     } finally {
       if (showLoading) {
         setLoading(false);
@@ -83,17 +141,40 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
   }, [load]);
 
   /**
-   * Run a non-destructive mutation, then refresh `GET /environment` and notify
-   * the page so capability badges can update.
+   * Force-refresh the environment status after a mutation (or after a failed
+   * repair request); records read errors without throwing. Does not clear the
+   * repair-results panel or action error, which callers manage explicitly.
    */
-  const runMutation = async (key: string, action: () => Promise<unknown>, successMessage: string) => {
-    setBusyKey(key);
-    setActionError(null);
+  const refreshEnvironment = useCallback(async (): Promise<EnvironmentStatus | null> => {
+    const requestId = ++requestSeq.current;
     try {
-      await action();
-      const next = await api.getEnvironment();
+      const next = await api.getEnvironment(true);
+      if (requestId !== requestSeq.current) {
+        return null;
+      }
       setStatus(next);
       setError(null);
+      return next;
+    } catch (refreshError) {
+      if (requestId === requestSeq.current) {
+        setError(getErrorMessage(refreshError));
+      }
+      return null;
+    }
+  }, []);
+
+  /**
+   * Run a non-destructive mutation, then force-refresh `GET /environment` and
+   * notify the page so capability badges and preflight can update.
+   */
+  const runMutation = async (key: string, action: () => Promise<unknown>, successMessage: string) => {
+    requestSeq.current += 1;
+    setBusyKey(key);
+    setActionError(null);
+    setRepairResults(null);
+    try {
+      await action();
+      await refreshEnvironment();
       toast(successMessage, { tone: "success" });
       onChanged?.();
     } catch (mutationError) {
@@ -105,22 +186,91 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
     }
   };
 
-  /** Delete the version/model chosen in the confirmation dialog, then refresh. */
+  /**
+   * Run one-click required repair (`checkName === null`) or repair a single
+   * check. Applies the fresh status returned by the repair API immediately,
+   * revalidates through the cached endpoint, shows per-check results in the
+   * mounted aria-live panel, and notifies the page to refresh preflight/options.
+   *
+   * @param key Busy key tracked while the request is in flight.
+   * @param checkName Check name to repair, or `null` for one-click required repair.
+   */
+  const runRepair = async (key: string, checkName: string | null) => {
+    requestSeq.current += 1;
+    setBusyKey(key);
+    setActionError(null);
+    setRepairResults(null);
+    try {
+      const response = await api.repairEnvironment(checkName);
+      setRepairResults(response.results);
+      setStatus(response.status);
+      setError(null);
+      // The repair response already carries a freshly probed status stored in
+      // the backend cache; revalidate cheaply without triggering another probe.
+      const revalidateId = ++requestSeq.current;
+      try {
+        const revalidated = await api.getEnvironment();
+        if (revalidateId === requestSeq.current) {
+          setStatus(revalidated);
+          setError(null);
+        }
+      } catch (revalidationError) {
+        if (revalidateId === requestSeq.current) {
+          setError(getErrorMessage(revalidationError));
+        }
+      }
+      const failedCount = response.results.filter((result) => result.status === "failed").length;
+      const repairedCount = response.results.filter((result) => result.status === "repaired").length;
+      const manualCount = response.results.filter((result) => result.status === "manual").length;
+      const skippedCount = response.results.filter((result) => result.status === "skipped").length;
+      if (failedCount === 0) {
+        if (repairedCount > 0) {
+          const hasRemaining = manualCount > 0 || skippedCount > 0;
+          toast(
+            hasRemaining
+              ? checkName
+                ? "已自动修复，部分项需手动处理或已跳过"
+                : "环境补全完成，部分项需手动处理或已跳过"
+              : checkName
+                ? "修复完成"
+                : "环境补全完成",
+            { tone: hasRemaining ? "info" : "success" },
+          );
+        } else if (manualCount > 0) {
+          toast("没有自动修复项，请按提示手动处理", { tone: "info" });
+        } else if (skippedCount > 0) {
+          toast("相关环境项已跳过，无需修复", { tone: "info" });
+        } else {
+          toast("没有可自动处理的环境项", { tone: "info" });
+        }
+      }
+    } catch (repairError) {
+      const message = getErrorMessage(repairError);
+      setActionError(message);
+      toast(message, { tone: "error" });
+      await refreshEnvironment();
+    } finally {
+      onChanged?.();
+      setBusyKey(null);
+    }
+  };
+
+  /** Delete the version/model chosen in the confirmation dialog, then force-refresh. */
   const confirmDelete = async () => {
     if (!deleteTarget) {
       return;
     }
     setDeleting(true);
     setActionError(null);
+    setRepairResults(null);
+    requestSeq.current += 1;
     try {
       if (deleteTarget.kind === "version") {
         await api.deleteToolVersion(deleteTarget.toolId, deleteTarget.version);
       } else {
         await api.deleteModel(deleteTarget.name);
       }
-      const next = await api.getEnvironment();
-      setStatus(next);
-      setError(null);
+      await refreshEnvironment();
       toast(
         deleteTarget.kind === "version"
           ? `已删除版本 ${deleteTarget.version}`
@@ -138,6 +288,15 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
     }
   };
 
+  /** Explicitly force-refresh the environment status and notify the page on success. */
+  const refreshAndNotify = () => {
+    void load(true, true).then((applied) => {
+      if (applied) {
+        onChanged?.();
+      }
+    });
+  };
+
   if (loading && !status) {
     return <LoadingState label="正在检查运行环境…" />;
   }
@@ -149,7 +308,7 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
         message={error}
         hint="请确认后端服务可用后重试。"
         action={
-          <Button variant="outlined" onClick={() => void load(true)}>
+          <Button variant="outlined" onClick={refreshAndNotify}>
             <RefreshIcon className="size-4" />
             重试
           </Button>
@@ -162,8 +321,10 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
     return <p className="text-pop-label text-on-surface-variant">暂无运行环境信息。</p>;
   }
 
-  const requiredFailed = status.checks.filter((check) => check.required && !check.ok);
-  const optionalFailed = status.checks.filter((check) => !check.required && !check.ok);
+  const requiredFailed = failedRequired(status);
+  const optionalFailed = failedOptionals(status);
+  const canOneClickRepair = status.checks.some((check) => check.required && isRepairableCheck(check));
+  const mutationsDisabled = busyKey !== null || loading || deleting;
   const deleteTitle = deleteTarget
     ? deleteTarget.kind === "version"
       ? `删除 ${deleteTarget.toolLabel} ${deleteTarget.version}？`
@@ -205,10 +366,27 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
               平台 {status.platform} · 检查时间 {status.checked_at}
             </p>
           </div>
-          <Button variant="outlined" loading={loading} onClick={() => void load(true)}>
-            <RefreshIcon className="size-4" />
-            刷新
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              onClick={() => void runRepair("repair:all", null)}
+              loading={busyKey === "repair:all"}
+              disabled={mutationsDisabled || !canOneClickRepair}
+              title={!canOneClickRepair ? "没有可一键补全的必需环境项" : undefined}
+              aria-label="一键补全环境"
+            >
+              <SparklesIcon className="size-4" />
+              一键补全环境
+            </Button>
+            <Button
+              variant="outlined"
+              loading={loading}
+              disabled={busyKey !== null || deleting}
+              onClick={refreshAndNotify}
+            >
+              <RefreshIcon className="size-4" />
+              刷新
+            </Button>
+          </div>
         </div>
         {requiredFailed.length > 0 ? (
           <div
@@ -232,25 +410,70 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
             </p>
           </div>
         ) : null}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {repairResults ? (
+            <div className="mt-3 rounded-field border-2 border-pop-line bg-surface-container-lowest p-3">
+              <p className="font-semibold text-on-surface">修复结果</p>
+              {repairResults.length === 0 ? (
+                <p className="mt-1 text-pop-label text-on-surface-variant">没有可自动处理的环境项。</p>
+              ) : (
+                <ul className="mt-2 flex flex-col gap-1.5">
+                  {repairResults.map((result, index) => {
+                    const checkLabel =
+                      status.checks.find((check) => check.name === result.check)?.label || result.check;
+                    return (
+                      <li
+                        key={`${result.check}-${index}`}
+                        className="flex flex-wrap items-center gap-1.5 text-pop-label"
+                      >
+                        <span className="font-semibold text-on-surface">{checkLabel}</span>
+                        <Chip tone={repairStatusTone(result.status)}>{repairStatusLabel(result.status)}</Chip>
+                        <span className="break-words text-on-surface-variant">{result.message}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          ) : null}
+        </div>
         <ul className="mt-4 flex flex-col gap-2">
           {status.checks.map((check) => {
+            const applicable = isApplicable(check);
             const parts = [formatCheckValue(check.value), check.detail, check.path].filter(Boolean);
+            const repair = applicable && !check.ok ? check.repair ?? null : null;
+            const repairKey = `repair:${check.name}`;
+            const checkLabel = check.label || check.name;
             return (
               <li
                 key={check.name}
                 className="flex flex-wrap items-start justify-between gap-2 rounded-field border-2 border-pop-line bg-surface-container-lowest p-3"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold text-on-surface">{check.label || check.name}</p>
+                  <p className="font-semibold text-on-surface">{checkLabel}</p>
                   <p className="mt-0.5 break-words text-pop-label text-on-surface-variant">
                     {parts.join(" · ")}
                     {parts.length > 0 ? " · " : ""}
                     来源：{sourceLabel(check.source)}
                   </p>
+                  {repair ? (
+                    repair.kind === "manual" ? (
+                      <p className="mt-1 break-words text-pop-label text-on-surface-variant">
+                        手动修复：{repair.label}
+                        {repair.hint ? ` — ${repair.hint}` : ""}
+                      </p>
+                    ) : repair.hint ? (
+                      <p className="mt-1 break-words text-pop-label text-on-surface-variant">
+                        修复提示：{repair.hint}
+                      </p>
+                    ) : null
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Chip tone="neutral">{check.required ? "必需" : "可选"}</Chip>
-                  {check.ok ? (
+                  {!applicable ? (
+                    <Chip tone="neutral">不适用 / 无需修复</Chip>
+                  ) : check.ok ? (
                     <Chip tone="success" icon={<CheckIcon className="size-3.5" />}>
                       通过
                     </Chip>
@@ -263,6 +486,17 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
                       警告
                     </Chip>
                   )}
+                  {repair && repair.kind !== "manual" ? (
+                    <Button
+                      variant="outlined"
+                      loading={busyKey === repairKey}
+                      disabled={mutationsDisabled}
+                      aria-label={`${repair.label || "修复"}：${checkLabel}`}
+                      onClick={() => void runRepair(repairKey, check.name)}
+                    >
+                      {repair.label || "修复"}
+                    </Button>
+                  ) : null}
                 </div>
               </li>
             );
@@ -301,7 +535,7 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
                     <Button
                       variant="outlined"
                       loading={busyKey === rollbackKey}
-                      disabled={busyKey !== null}
+                      disabled={mutationsDisabled}
                       onClick={() =>
                         void runMutation(
                           rollbackKey,
@@ -342,6 +576,8 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
                       <ul className="mt-2 flex flex-col gap-2">
                         {tool.available.map((version) => {
                           const installKey = `install:${tool.id}:${version.version}`;
+                          const installed = isReleaseInstalled(tool, version);
+                          const active = installed && isReleaseActive(tool, version);
                           return (
                             <li
                               key={version.version}
@@ -361,17 +597,24 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
                                 <Button
                                   variant="outlined"
                                   loading={busyKey === installKey}
-                                  disabled={busyKey !== null}
-                                  aria-label={`安装 ${tool.label} ${version.version}`}
-                                  onClick={() =>
+                                  disabled={installed || mutationsDisabled}
+                                  aria-label={
+                                    installed
+                                      ? `${tool.label} ${version.version} 已安装${active ? "（当前激活）" : ""}`
+                                      : `安装 ${tool.label} ${version.version}`
+                                  }
+                                  onClick={() => {
+                                    if (installed) {
+                                      return;
+                                    }
                                     void runMutation(
                                       installKey,
                                       () => api.installTool(tool.id, version.version),
                                       `已安装 ${tool.label} ${version.version}，请在已安装版本中启用`,
-                                    )
-                                  }
+                                    );
+                                  }}
                                 >
-                                  安装
+                                  {installed ? (active ? "已安装（当前激活）" : "已安装") : "安装"}
                                 </Button>
                               </div>
                             </li>
@@ -408,7 +651,7 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
                                   <Button
                                     variant="outlined"
                                     loading={busyKey === activateKey}
-                                    disabled={isActive || busyKey !== null}
+                                    disabled={isActive || mutationsDisabled}
                                     aria-label={`启用 ${tool.label} ${installed.version}`}
                                     onClick={() =>
                                       void runMutation(
@@ -422,7 +665,7 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
                                   </Button>
                                   <Button
                                     variant="outlined"
-                                    disabled={isActive || busyKey !== null}
+                                    disabled={isActive || mutationsDisabled}
                                     title={isActive ? "当前激活版本不可删除，请先启用其他版本" : undefined}
                                     aria-label={`删除 ${tool.label} ${installed.version}`}
                                     onClick={() =>
@@ -506,7 +749,7 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
                   <Button
                     variant="outlined"
                     loading={busyKey === downloadKey}
-                    disabled={busyKey !== null}
+                    disabled={mutationsDisabled}
                     aria-label={`下载 ${model.label}`}
                     onClick={() =>
                       void runMutation(
@@ -522,7 +765,7 @@ export function EnvironmentTab({ onChanged }: EnvironmentTabProps): React.JSX.El
                   {model.installed ? (
                     <Button
                       variant="outlined"
-                      disabled={busyKey !== null}
+                      disabled={mutationsDisabled}
                       aria-label={`删除 ${model.label}`}
                       onClick={() => setDeleteTarget({ kind: "model", name: model.name, label: model.label })}
                     >

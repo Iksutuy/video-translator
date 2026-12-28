@@ -4,6 +4,7 @@ import type {
   CookieSite,
   DiagnosticLogContent,
   DiagnosticLogList,
+  EnvironmentRepairResponse,
   EnvironmentStatus,
   HealthResponse,
   ModelFetchRequest,
@@ -289,11 +290,20 @@ export const api = {
   fetchModels: (payload: ModelFetchRequest): Promise<ModelFetchResponse> =>
     request<ModelFetchResponse>("/settings/models", { method: "POST", body: jsonBody(payload) }),
 
-  /** GET /api/v1/environment — runtime tools, checks and local ASR models. */
-  getEnvironment: (): Promise<EnvironmentStatus> => request<EnvironmentStatus>("/environment"),
+  /** GET /api/v1/environment — runtime tools, checks and local ASR models. `refresh` forces a fresh probe. */
+  getEnvironment: (refresh = false): Promise<EnvironmentStatus> =>
+    request<EnvironmentStatus>(`/environment${buildQuery({ refresh: refresh ? 1 : undefined })}`),
 
-  /** GET /api/v1/environment/preflight — startup gate status. */
-  getPreflight: (): Promise<EnvironmentStatus> => request<EnvironmentStatus>("/environment/preflight"),
+  /** GET /api/v1/environment/preflight — startup gate status. `refresh` forces a fresh probe. */
+  getPreflight: (refresh = false): Promise<EnvironmentStatus> =>
+    request<EnvironmentStatus>(`/environment/preflight${buildQuery({ refresh: refresh ? 1 : undefined })}`),
+
+  /** POST /api/v1/environment/repair — one-click required repair (`null`) or a single named check. */
+  repairEnvironment: (check?: string | null): Promise<EnvironmentRepairResponse> =>
+    request<EnvironmentRepairResponse>("/environment/repair", {
+      method: "POST",
+      body: jsonBody({ check: check ?? null }),
+    }),
 
   /** POST /api/v1/environment/tools/{tool}/install */
   installTool: (tool: string, version: string): Promise<EnvironmentStatus> =>

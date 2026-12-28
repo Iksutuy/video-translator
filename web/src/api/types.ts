@@ -451,6 +451,24 @@ export interface EnvironmentCheck {
   detail: string;
   path: string | null;
   source: RuntimeSource;
+  /** False when the check does not apply to this platform/environment; defaults to true. */
+  applicable?: boolean;
+  /** Repair action for this check, or null/absent when no repair is offered. */
+  repair?: EnvironmentRepairAction | null;
+}
+
+/** Repair action kinds advertised by an environment check. */
+export type EnvironmentRepairKind = "install_tool" | "download_font" | "ensure_dir" | "manual";
+
+/** Repair metadata attached to an environment check. */
+export interface EnvironmentRepairAction {
+  kind: EnvironmentRepairKind;
+  /** Short action label shown on the repair button or manual hint. */
+  label: string;
+  /** Tool/model/path targeted by the repair, when applicable. */
+  target?: string | null;
+  /** Additional guidance for manual or fallback repair. */
+  hint?: string | null;
 }
 
 /** Currently resolved binary for a runtime tool. */
@@ -519,6 +537,22 @@ export interface EnvironmentStatus {
   checks: EnvironmentCheck[];
   tools: EnvironmentTool[];
   models: EnvironmentModel[];
+}
+
+/** Outcome of one environment repair step. */
+export type EnvironmentRepairStatus = "repaired" | "failed" | "manual" | "skipped";
+
+/** One per-check result returned by `POST /api/v1/environment/repair`. */
+export interface EnvironmentRepairResult {
+  check: string;
+  status: EnvironmentRepairStatus;
+  message: string;
+}
+
+/** `POST /api/v1/environment/repair` response. */
+export interface EnvironmentRepairResponse {
+  results: EnvironmentRepairResult[];
+  status: EnvironmentStatus;
 }
 
 /** One log file from `GET /api/v1/diagnostics/logs`. */

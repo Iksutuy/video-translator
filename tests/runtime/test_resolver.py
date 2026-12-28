@@ -55,7 +55,7 @@ class FakeRunner:
             raise FileNotFoundError(args[0])
         if self.code != 0:
             return subprocess.CompletedProcess(args, self.code, "", self.stderr or "boom")
-        if args[1:] == ["--version"]:
+        if args[-1] == "--version":
             return subprocess.CompletedProcess(args, 0, f"{self.ytdlp_version}\n", "")
         if args[1:] == ["-version"]:
             return subprocess.CompletedProcess(
@@ -328,3 +328,129 @@ def test_invalid_env_override_falls_back_to_managed(
     )
 
     assert (resolved.source, resolved.path) == ("managed", str(managed))
+
+
+def _dev_ytdlp(*, frozen: bool = False) -> resolver.ResolvedTool:
+    command = (sys.executable, "_ytdlp") if frozen else (sys.executable, "-m", "yt_dlp")
+    return resolver.ResolvedTool(
+        tool="yt-dlp", source="dev", path=sys.executable, command=command, ok=True
+    )
+
+
+@pytest.fixture(autouse=True)
+def _reset_frozen_ytdlp_cache() -> Any:
+    resolver.reset_frozen_ytdlp_cache()
+    yield
+    resolver.reset_frozen_ytdlp_cache()
+
+
+def test_probe_ytdlp_version_reads_metadata_for_dev_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = FakeRunner()
+    monkeypatch.setattr(resolver, "bundled_ytdlp_version", lambda: "2099.01.01")
+
+    dev = resolver.probe_ytdlp_version(_dev_ytdlp(), runner=runner)
+
+    assert dev == (True, "2099.01.01", "")
+    assert runner.calls == []
+
+
+def test_probe_ytdlp_version_frozen_probes_hidden_cli_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(resolver, "bundled_ytdlp_version", lambda: "2099.01.01")
+    runner = FakeRunner()
+    resolved = _dev_ytdlp(frozen=True)
+
+    first = resolver.probe_ytdlp_version(resolved, runner=runner)
+    second = resolver.probe_ytdlp_version(resolved, runner=runner)
+
+    assert first == second == (True, "2026.12.12", "")
+    assert runner.calls == [[sys.executable, "_ytdlp", "--version"]]
+
+
+def test_probe_ytdlp_version_frozen_broken_hidden_cli_fails_despite_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(resolver, "bundled_ytdlp_version", lambda: "2099.01.01")
+    calls: list[list[str]] = []
+
+    def broken_runner(args: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(list(args))
+        return subprocess.CompletedProcess(args, 1, "", "hidden cli exploded")
+
+    resolved = _dev_ytdlp(frozen=True)
+    ok, version, message = resolver.probe_ytdlp_version(resolved, runner=broken_runner)
+
+    assert ok is False
+    assert version is None
+    assert "hidden cli exploded" in message
+    assert calls == [[sys.executable, "_ytdlp", "--version"]]
+
+    cached = resolver.probe_ytdlp_version(resolved, runner=broken_runner)
+    assert cached[0] is False
+    assert len(calls) == 1
+
+
+def test_probe_ytdlp_version_falls_back_to_hidden_cli_when_metadata_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    calls: list[list[str]] = []
+
+    def runner(args: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(list(args))
+        if args and args[-1] == "--version":
+            return subprocess.CompletedProcess(args, 0, "2026.12.12\n", "")
+        return subprocess.CompletedProcess(args, 1, "", "unexpected")
+
+    monkeypatch.setattr(resolver, "bundled_ytdlp_version", lambda: None)
+
+    ok, version, message = resolver.probe_ytdlp_version(
+        _dev_ytdlp(frozen=True), runner=runner
+    )
+
+    assert (ok, version, message) == (True, "2026.12.12", "")
+    assert calls == [[sys.executable, "_ytdlp", "--version"]]
+
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    calls.clear()
+    ok, version, _ = resolver.probe_ytdlp_version(_dev_ytdlp(), runner=runner)
+    assert (ok, version) == (True, "2026.12.12")
+    assert calls == [[sys.executable, "-m", "yt_dlp", "--version"]]
+
+
+def test_probe_ytdlp_version_keeps_executing_managed_binaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = FakeRunner()
+    monkeypatch.setattr(resolver, "bundled_ytdlp_version", lambda: "from-metadata")
+    managed = resolver.ResolvedTool(
+        tool="yt-dlp",
+        source="managed",
+        path="/data/runtimes/yt-dlp/2026.12.12/yt-dlp",
+        command=("/data/runtimes/yt-dlp/2026.12.12/yt-dlp",),
+        ok=True,
+    )
+
+    ok, version, message = resolver.probe_ytdlp_version(managed, runner=runner)
+
+    assert (ok, version, message) == (True, "2026.12.12", "")
+    assert runner.calls == [["/data/runtimes/yt-dlp/2026.12.12/yt-dlp", "--version"]]
+
+
+def test_bundled_ytdlp_version_reads_distribution_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib.metadata
+
+    assert resolver.bundled_ytdlp_version() == importlib.metadata.version("yt-dlp")
+
+    def missing(_name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError("yt-dlp")
+
+    monkeypatch.setattr(importlib.metadata, "version", missing)
+    assert resolver.bundled_ytdlp_version() is None

@@ -35,7 +35,7 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 
 ### 3.1 翻译（LLM）
 
-任意 OpenAI 兼容的 Chat Completions 服务；设置页预置阿里云百炼、火山方舟与 DeepSeek 的当前模型和端点，并提供「自动获取模型」（从 `{base_url}/models` 读取，失败时回退预设并显示原因）。也可继续使用 OpenAI、OpenRouter、本地 Ollama / vLLM 等自定义端点。
+任意 OpenAI 兼容的 Chat Completions 服务；设置页预置阿里云百炼、火山方舟与 DeepSeek 的当前模型和端点，并提供「自动获取模型」（LLM 从 `{base_url}/models` 读取；百炼云 ASR/TTS 从 Workspace 根地址的 `/api/v1/models` 读取并按 Audio/Text 模态过滤；失败时回退预设并显示原因）。也可继续使用 OpenAI、OpenRouter、本地 Ollama / vLLM 等自定义端点。
 
 预设选择会填入 `provider_id`、`base_url` 与推荐模型；切换后可继续手动修改模型名。
 
@@ -98,6 +98,8 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 - 应用启动时会自动做环境预检：yt-dlp、ffmpeg、ffprobe、libass、libx264、字体、数据目录、磁盘与内存为必需项；CUDA/硬件编码/CPU 逻辑核心与推荐线程数为可选项（CPU 信息不阻断启动）。必需项缺失时显示门禁，点击「前往设置」进入「运行环境」。
 - 「运行环境」页列出检测结果与来源（内置 / 受管 / PATH / 开发模式）；可安装受管 yt-dlp（固定 2026.12.12）与 ffmpeg/ffprobe（b6.1.1 双件套），并执行启用、回滚、删除。安装不会自动启用；当前激活版本不可删除。
 - 本地 ASR 模型列表显示是否已安装、大小、版本、类型、语言与许可；可下载或删除。下载需要访问 GitHub / Hugging Face，并占用额外磁盘空间（Qwen3-ASR 解压后约 938 MB）。推理（模型租约）期间禁止删除/更新该模型；下载/更新期间任务无法加载该模型，等待结束后重试。
+- 环境检查区分“适用/不适用”“可修复/手动处理”：设置页提供「一键补全环境」（仅修复失败的必需项）与每项「修复」按钮；可自动安装/启用受管 yt-dlp、ffmpeg/ffprobe、受管 Noto Sans CJK SC 字体并创建数据目录。非 macOS 的 VideoToolbox、无对应硬件的 NVENC/CUDA 标记为“不适用/无需修复”，不再作为失败提示；`VIDTRANS_FFMPEG/YTDLP` 等路径覆盖或真实硬件不可用时会提示手动处理。
+- 环境状态默认缓存 30 秒；点击刷新/重新检查会强制重新探测。启动预检与后续检查共用去重探测，内建 yt-dlp 版本不再额外启动后端进程。
 - 下载使用固定 SHA-256 校验与白名单主机；校验失败不会启用。桌面版内置 ffmpeg/ffprobe 仍可离线使用，受管版本会覆盖内置版本。
 
 ### 3.6 日志与诊断
@@ -105,6 +107,12 @@ Docker 用户执行 `docker compose up -d --build` 后访问同一地址。未�
 - 后端将结构化事件写入 `<数据目录>/logs/app.jsonl`（默认 10 MiB × 5 轮转），stdout 同时输出人类可读日志；HTTP 请求带 `X-Request-ID`。
 - 「设置 → 日志与诊断」可查看日志尾部（最近 500 行）并下载文件；`backend.log`（桌面壳捕获的后端子进程输出）也会出现在列表中。
 - 日志自动脱敏 API Key、Cookie、Authorization、Bearer 与签名 URL 参数；任务日志文件仍按任务保留。
+
+### 3.7 YouTube / 代理与 DNS
+
+- 平台白名单（YouTube / Bilibili / 短链）允许代理 fake-IP（`198.18.0.0/15`）解析；RFC1918/CGNAT/ULA 仅在检测到 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 时放行；loopback、link-local/云 metadata、multicast 等仍拒绝。
+- 如果 `www.youtube.com` 被 DNS 污染为 `127.0.0.1/0.0.0.0`，应用仍会拒绝并提示解析地址；请修改 DNS/代理或使用 TUN 模式。无代理/TUN 时即使绕过校验也可能无法实际连通。
+- 缩略图仅对平台图片 CDN（`*.ytimg.com`、`*.hdslb.com`）应用同样规则，其他主机保持严格公网校验。
 
 ### 3.7 上传
 

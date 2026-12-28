@@ -11,6 +11,7 @@ import { WarningIcon } from "./components/icons";
 import { Button } from "./components/ui/Button";
 import { ToastProvider } from "./components/ui/Toast";
 import { ThemeProvider } from "./hooks/useTheme";
+import { failedOptionals } from "./lib/environmentChecks";
 import { History } from "./pages/History";
 import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
@@ -98,10 +99,10 @@ function AppRoot(): React.JSX.Element {
     setOptions(response);
   }, []);
 
-  /** Refresh the startup preflight snapshot after environment mutations. */
+  /** Refresh the startup preflight snapshot after environment mutations, bypassing the backend cache. */
   const refreshPreflight = useCallback(async () => {
     try {
-      setPreflight(await api.getPreflight());
+      setPreflight(await api.getPreflight(true));
     } catch (preflightError) {
       console.warn(`环境预检暂不可用：${getErrorMessage(preflightError)}`);
     }
@@ -113,11 +114,11 @@ function AppRoot(): React.JSX.Element {
     setGate("login");
   }, []);
 
-  /** Re-run the preflight from the gate; only `required_ok === false` keeps blocking. */
+  /** Re-run the preflight from the gate (forced); only `required_ok === false` keeps blocking. */
   const handleRecheck = useCallback(async () => {
     setRechecking(true);
     try {
-      const result = await api.getPreflight();
+      const result = await api.getPreflight(true);
       setPreflight(result);
       if (result.required_ok !== false) {
         setGate("ready");
@@ -177,7 +178,7 @@ function AppRoot(): React.JSX.Element {
     );
   }
 
-  const optionalFailures = preflight ? preflight.checks.filter((check) => !check.required && !check.ok) : [];
+  const optionalFailures = preflight ? failedOptionals(preflight) : [];
 
   return (
     <AppContext.Provider value={contextValue}>

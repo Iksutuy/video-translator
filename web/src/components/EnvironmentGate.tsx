@@ -1,4 +1,5 @@
 import type { EnvironmentCheck, EnvironmentStatus } from "../api/types";
+import { failedOptionals, failedRequired } from "../lib/environmentChecks";
 import { formatCheckValue } from "../lib/format";
 import { RefreshIcon, WarningIcon } from "./icons";
 import { Button } from "./ui/Button";
@@ -50,8 +51,8 @@ export function EnvironmentGate({
   onRecheck,
   onGoSettings,
 }: EnvironmentGateProps): React.JSX.Element {
-  const requiredFailed = status.checks.filter((check) => check.required && !check.ok);
-  const optionalFailed = status.checks.filter((check) => !check.required && !check.ok);
+  const requiredFailed = failedRequired(status);
+  const optionalFailed = failedOptionals(status);
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center gap-4 px-4 py-8">
       <Card padding="lg" role="region" aria-labelledby="environment-gate-heading">

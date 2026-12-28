@@ -31,7 +31,7 @@ describe("Startup preflight gate", () => {
           source: "missing",
         },
         {
-          name: "yt-dlp",
+          name: "yt_dlp",
           label: "yt-dlp",
           ok: true,
           required: true,
@@ -42,13 +42,15 @@ describe("Startup preflight gate", () => {
         },
         {
           name: "cuda",
-          label: "CUDA（本地 GPU ASR）",
+          label: "CUDA",
           ok: false,
           required: false,
+          applicable: false,
           value: "",
           detail: "未检测到 CUDA",
-          path: "",
+          path: null,
           source: "missing",
+          repair: null,
         },
         {
           name: "cpu",
@@ -59,6 +61,18 @@ describe("Startup preflight gate", () => {
           detail: "",
           path: null,
           source: "system",
+        },
+        {
+          name: "videotoolbox",
+          label: "VideoToolbox",
+          ok: false,
+          required: false,
+          applicable: false,
+          value: false,
+          detail: "当前平台不支持 VideoToolbox，无需修复",
+          path: null,
+          source: "system",
+          repair: null,
         },
       ],
     });
@@ -83,10 +97,13 @@ describe("Startup preflight gate", () => {
     expect(await screen.findByRole("heading", { name: "运行环境检查未通过" })).toBeInTheDocument();
     expect(screen.getByText("ffmpeg / ffprobe")).toBeInTheDocument();
     expect(screen.getByText(/未找到 ffmpeg 可执行文件/)).toBeInTheDocument();
-    expect(screen.getByText(/可选检查未通过/)).toBeInTheDocument();
-    expect(screen.getByText(/CUDA（本地 GPU ASR）/)).toBeInTheDocument();
+    expect(screen.getByText("可选检查未通过")).toBeInTheDocument();
+    expect(screen.getByText("CPU")).toBeInTheDocument();
+    expect(screen.queryByText("CUDA")).not.toBeInTheDocument();
     expect(screen.getByText(/CPU 逻辑核心：4 · 推荐线程：8/)).toBeInTheDocument();
     expect(screen.queryByText(/\[object Object\]/)).not.toBeInTheDocument();
+    expect(screen.queryByText("VideoToolbox")).not.toBeInTheDocument();
+    expect(screen.queryByText(/当前平台不支持 VideoToolbox/)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: HOME_HEADING })).not.toBeInTheDocument();
     expect(preflightCalls).toBe(1);
 
@@ -99,6 +116,7 @@ describe("Startup preflight gate", () => {
 
   it("rechecks from the gate and allows the app once required checks pass", async () => {
     let preflightCalls = 0;
+    const preflightSearches: Array<string | null> = [];
     const failedEnvironment = makeEnvironment({
       ok: false,
       required_ok: false,
@@ -108,9 +126,10 @@ describe("Startup preflight gate", () => {
     });
     stubFetch(
       withBootstrap(makeOptions(), (url, init) => {
-        const { path, method } = requestInfo(url, init);
+        const { path, method, search } = requestInfo(url, init);
         if (path === "/api/v1/environment/preflight" && method === "GET") {
           preflightCalls += 1;
+          preflightSearches.push(search.get("refresh"));
           return mockJson(preflightCalls === 1 ? failedEnvironment : makeEnvironment());
         }
         return undefined;
@@ -121,6 +140,7 @@ describe("Startup preflight gate", () => {
     await user.click(screen.getByRole("button", { name: "重新检查" }));
     expect(await screen.findByRole("heading", { name: HOME_HEADING })).toBeInTheDocument();
     expect(preflightCalls).toBe(2);
+    expect(preflightSearches).toEqual([null, "1"]);
     expect(screen.getByTestId("location")).toHaveTextContent("/");
   });
 
@@ -142,10 +162,34 @@ describe("Startup preflight gate", () => {
     warn.mockRestore();
   });
 
+  it("does not warn about non-applicable optional failures in the global banner", async () => {
+    const inapplicable = makeEnvironment({
+      checks: makeEnvironment().checks.map((check) =>
+        check.name === "videotoolbox"
+          ? { ...check, ok: false, applicable: false, detail: "当前平台不支持 VideoToolbox，无需修复" }
+          : check,
+      ),
+    });
+    stubFetch(
+      withBootstrap(makeOptions(), (url, init) => {
+        const { path, method } = requestInfo(url, init);
+        if (path === "/api/v1/environment/preflight" && method === "GET") {
+          return mockJson(inapplicable);
+        }
+        return undefined;
+      }),
+    );
+    renderAppWithLocation("/");
+    expect(await screen.findByRole("heading", { name: HOME_HEADING })).toBeInTheDocument();
+    expect(screen.queryByText(/可选环境检查未通过/)).not.toBeInTheDocument();
+  });
+
   it("shows a non-blocking warning when only optional checks fail", async () => {
     const optionalFailed = makeEnvironment({
       checks: makeEnvironment().checks.map((check) =>
-        check.name === "cuda" ? { ...check, ok: false, detail: "未检测到 CUDA" } : check,
+        check.name === "videotoolbox"
+          ? { ...check, ok: false, applicable: true, detail: "VideoToolbox 编码器不可用" }
+          : check,
       ),
     });
     stubFetch(
@@ -161,7 +205,7 @@ describe("Startup preflight gate", () => {
     expect(await screen.findByRole("heading", { name: HOME_HEADING })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "运行环境检查未通过" })).not.toBeInTheDocument();
     expect(screen.getByText(/可选环境检查未通过/)).toBeInTheDocument();
-    expect(screen.getByText(/CUDA（本地 GPU ASR）/)).toBeInTheDocument();
+    expect(screen.getByText(/VideoToolbox/)).toBeInTheDocument();
   });
 
   it("does not block startup when only the optional CPU check fails", async () => {
