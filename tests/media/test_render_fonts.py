@@ -23,10 +23,7 @@ from vidtrans.media.render import (
 )
 from vidtrans.subtitles.ass import build_ass
 
-FONT_CANDIDATES = (
-    Path(os.environ.get("VIDTRANS_TEST_FONT", "")),
-    Path("/root/Projects/.tmp-font/NotoSansCJKsc-Regular.otf"),
-)
+FONT_CANDIDATES = (Path(os.environ.get("VIDTRANS_TEST_FONT", "")),)
 
 
 def _ffmpeg_tools() -> tuple[str, str] | None:
