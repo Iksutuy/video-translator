@@ -1,6 +1,6 @@
 # Video Translator
 
-> **状态（2026-12-28）：0.3.0 功能已完成并通过本地验证（启动环境预检与版本管理、百炼/火山/DeepSeek 模型预设与自动拉取、百炼/火山原生 ASR/TTS、结构化日志与诊断、设置分页），当前尚待发布；公开最新 Release 仍为 [0.2.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.2.0)。0.3.0 未执行三平台云端构建/发布，真实云 Key、原生语音接口、Cookie、GPU 与 Windows/macOS 实机验收仍待完成。**
+> **状态（2026-12-28）：0.3.0 已发布（运行环境预检与管理、百炼/火山/DeepSeek 模型预设与自动拉取、百炼/火山原生 ASR/TTS、结构化日志与诊断、设置分页）；三平台构建、解包校验与 GitHub Release 全部成功：[Release v0.3.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.3.0) / [run](https://github.com/Iksutuy/video-translator/actions/runs/52208349844)。Windows/macOS 安装包仍需目标机器人工安装验证；真实百炼/火山/DeepSeek Key、原生语音接口、Cookie、GPU 与 0.3.0 桌面实机验收仍待完成。**
 
 把 YouTube / 哔哩哔哩链接变成带字幕的视频：
 
@@ -44,7 +44,7 @@
 - [Pop Material 视觉规范](docs/ui-design.md) 与 [色值令牌](docs/ui-tokens.json)
 - [实施计划](docs/plans/2026-12-27-video-translator-implementation.md) 与 [Phase 0 实测记录](docs/spikes.md)
 - [桌面版与统一发布指南](docs/desktop.md)：Electron 架构、Windows 使用、三平台打包、FFmpeg 打包与签名
-- [发布说明 0.3.0](docs/releases/v0.3.0.md)（待发布）、[发布说明 0.2.0](docs/releases/v0.2.0.md) 与 [第三方许可说明](THIRD_PARTY_NOTICES.md)
+- [发布说明 0.3.0](docs/releases/v0.3.0.md)、[发布说明 0.2.0](docs/releases/v0.2.0.md) 与 [第三方许可说明](THIRD_PARTY_NOTICES.md)
 - [发布流程与回滚手册](docs/release-process.md)：版本/标签策略、测试门禁、手动演练、签名、校验和、发布后验证与回滚
 - [部署指南](docs/deployment.md) 与 [用户指南](docs/user-guide.md)
 - 本地实现索引（不进入 Git）：`docs/local/api-index.md`、`docs/local/changes.md`
@@ -53,13 +53,12 @@
 
 ### 方式 A：桌面发布版（推荐给 Windows / macOS 用户）
 
-> 0.3.0 尚未发布；下列桌面产物目前仍为公开的 0.2.0。0.3.0 的环境管理、模型预设、日志与设置分页可在源码运行和 Docker 中使用；发布后产物文件名版本号将更新为 0.3.0。
 
 从 GitHub Release 下载对应平台产物（见 [桌面版指南](docs/desktop.md)；发布页：https://github.com/Iksutuy/video-translator/releases）：
 
-- **Windows**：`VideoTranslator-0.2.0-win-x64.exe`（安装包）或 `VideoTranslator-0.2.0-win-x64.zip`（便携版）。安装包安装后从快捷方式启动，便携 zip 解压后运行其中的 `video-translator.exe`；无需安装 Python、Node 或 ffmpeg；在界面「设置」中填 provider / Cookie 即可开始。未签名版本首次运行可能被 SmartScreen 提示，选择“更多信息 → 仍要运行”。
-- **macOS arm64**：`VideoTranslator-0.2.0-mac-arm64.dmg`（或 `.zip`；未使用 Developer ID 签名、未公证，macOS 应用为 ad-hoc 签名，首次需在“隐私与安全性”允许；Intel Mac 请用源码或 Docker）。
-- **Linux x64**：`VideoTranslator-0.2.0-linux-x86_64.AppImage`（`chmod +x` 后运行）或 `VideoTranslator-0.2.0-linux-x64.tar.gz`（解压后运行 `VideoTranslator-0.2.0-linux-x64/video-translator`）。
+- **Windows**：`VideoTranslator-0.3.0-win-x64.exe`（安装包）或 `VideoTranslator-0.3.0-win-x64.zip`（便携版）。安装包安装后从快捷方式启动，便携 zip 解压后运行其中的 `video-translator.exe`；无需安装 Python、Node 或 ffmpeg；在界面「设置」中填 provider / Cookie 即可开始。未签名版本首次运行可能被 SmartScreen 提示，选择“更多信息 → 仍要运行”。
+- **macOS arm64**：`VideoTranslator-0.3.0-mac-arm64.dmg`（或 `.zip`；未使用 Developer ID 签名、未公证，macOS 应用为 ad-hoc 签名，首次需在“隐私与安全性”允许；Intel Mac 请用源码或 Docker）。
+- **Linux x64**：`VideoTranslator-0.3.0-linux-x86_64.AppImage`（`chmod +x` 后运行）或 `VideoTranslator-0.3.0-linux-x64.tar.gz`（解压后运行 `VideoTranslator-0.3.0-linux-x64/video-translator`）。
 
 桌面版数据目录位于系统用户数据目录（Windows `%APPDATA%\Video Translator\data`、macOS `~/Library/Application Support/Video Translator/data`、Linux `~/.config/Video Translator/data`），日志在 `<userData>/logs/backend.log`（Windows 为 `%APPDATA%\Video Translator\logs\backend.log`）；内置 ffmpeg/ffprobe，无需另装。仓库：https://github.com/Iksutuy/video-translator；推送 `v*` 标签会触发 `.github/workflows/release.yml` 构建发布（首次可先手动触发 `workflow_dispatch`，只构建不发布），也可按桌面指南在本地构建；三平台产物随附 `SHA256SUMS-<platform>.txt`。
 
@@ -152,7 +151,7 @@ uv run vidtrans check
 - fake provider 冒烟：`tests/e2e/test_smoke.py`（真实 HTTP + worker；不依赖 ffmpeg / 网络 / 外部服务）。
 - ffmpeg 集成测试标记为 `integration`，需要 PATH 中存在 ffmpeg / ffprobe；无 ffmpeg 环境自动 skip。
 - 本环境无真实 API Key、YouTube / Bilibili Cookie、NVIDIA / Apple 硬件，Phase 0 项目见 [docs/spikes.md](docs/spikes.md) 与部署指南，均标记为未验证。
-- 本环境 0.3.0 验证（2026-12-28）：后端 `727 passed`（含 ffmpeg 7.0.2 集成，无跳过）、`ruff` / `mypy src`（98 files）通过；前端 `209 tests`、`npm run build`、`npm run lint` 通过；desktop `33 tests`、`lint`、`build` 通过；`vidtrans check` 退出码 0；`/api/v1/environment/preflight`、`/presets`、`/settings/models`、`/diagnostics/logs` 冒烟通过；真实下载 yt-dlp 2026.12.12 并通过 SHA-256 校验安装。真实百炼/火山/DeepSeek Key、原生 ASR/TTS 云调用、Whisper 模型实际下载、ffmpeg 受管下载、三平台 0.3.0 构建与发布未在本环境执行。
+- 本环境 0.3.0 验证（2026-12-28）：后端 `727 passed`（含 ffmpeg 7.0.2 集成，无跳过）、`ruff` / `mypy src`（98 files）通过；前端 `209 tests`、`npm run build`、`npm run lint` 通过；desktop `33 tests`、`lint`、`build` 通过；`vidtrans check` 退出码 0；`/api/v1/environment/preflight`（认证关闭模式）、`/presets`、`/settings/models`、`/diagnostics/logs` 冒烟通过；真实下载 yt-dlp 2026.12.12 并通过 SHA-256 校验安装。GitHub Actions Release [run](https://github.com/Iksutuy/video-translator/actions/runs/52208349844) 成功：`validate` + Windows/Linux/macOS arm64 构建 + 解包校验 + 校验和 + `publish`；真实百炼/火山/DeepSeek Key、原生 ASR/TTS 云调用、Whisper 模型实际下载、ffmpeg 受管下载、Windows/macOS 实机安装未在本环境执行。
 - 本环境已完成的验证（2026-12-27）：后端 `481 passed`（含静态 ffmpeg 7.0.2 的硬/软字幕与配音轨集成、真实 HTTP fake-provider e2e 与 32 项发布脚本测试；需 `ffmpeg`/`ffprobe` 在 `PATH`，未安装时 3 个媒体集成用例会跳过）、`ruff` / `mypy src`（80 files）通过；前端 `pnpm lint`、`pnpm test --run`（178 tests）、`pnpm build` 通过；desktop `pnpm lint`、`test --run`（32 tests）、`pnpm build` 通过；`vidtrans check` 退出码 0；原生 `vidtrans serve` 与桌面冻结 sidecar 的 `/api/v1/health`、`/api/v1/options`、SPA `/`、`/history` 均经 curl 验证；Electron Linux 解包构建与 AppImage（371 MiB）/ tar.gz（414 MiB）产物构建成功（含 backend、web/dist、ffmpeg/ffprobe、图标与许可文件）；打包 AppImage 在 Xvfb 下启动成功（Electron 窗口进程 + 内置后端健康检查 + SPA 资源与 `/api/v1/options` 加载，无桌面截图）；FFmpeg ffmpeg-static 下载路径在 Linux 实测通过；`scripts/generate_ui_tokens.py --check` 通过。GitHub Actions Release [run](https://github.com/Iksutuy/video-translator/actions/runs/52099437964) 成功：`validate` + Windows/Linux/macOS arm64 构建 + `verify_desktop_bundle` + `SHA256SUMS-*` + Linux Xvfb 冒烟 + `publish`；[v0.2.0 Release](https://github.com/Iksutuy/video-translator/releases/tag/v0.2.0) 已发布（含 exe/zip、dmg/zip、AppImage/tar.gz 与三平台校验和）。
 - 未验证：Windows/macOS 安装包在目标机器上的人工 GUI 验收（CI 已成功构建并运行解包产物 `check`，但未做桌面窗口/安装流程视觉验收）、Docker 镜像构建与 `docker compose up`（无 Docker daemon）、真实桌面视觉验收（Xvfb 烟雾测试不等同于人工视觉检查；无 390/1024/1440 截图）、Developer ID 签名/公证、真实云 Key / Cookie / GPU / NVENC / VideoToolbox / S3 / WebDAV。上述项目需在具备条件的环境补验收。
 
