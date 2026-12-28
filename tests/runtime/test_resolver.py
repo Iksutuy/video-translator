@@ -141,7 +141,7 @@ def test_ffmpeg_precedence_env_then_managed_then_bundled_then_path(
 
     no_bundle = _settings(isolated)
     by_path = resolver.resolve_ffmpeg(no_bundle, env={}, state=empty_state)
-    assert (by_path.source, by_path.path) == ("path", "/usr/bin/ffmpeg")
+    assert (by_path.source, by_path.path) == ("path", f"/usr/bin/{FFMPEG_BIN}")
 
 
 def test_bundled_dir_env_and_resources_layout(

@@ -103,4 +103,4 @@ def test_ffmpeg_paths_use_runtime_resolver(
 
     monkeypatch.setattr(resolver.shutil, "which", lambda name: f"/usr/bin/{name}")
     plain = Settings(data_dir=tmp_path / "empty", secret_key="test")
-    assert plain.ffmpeg_path == "/usr/bin/ffmpeg"
+    assert plain.ffmpeg_path == f"/usr/bin/{ffmpeg_name}"

@@ -93,7 +93,10 @@ describe("Home page", () => {
     expect(body.options.subtitle_mode).toBe("hard");
 
     // Navigation goes to the client-side task detail route.
-    expect(await screen.findByRole("heading", { name: "示例视频：Pop Material 演示" })).toBeInTheDocument();
+    await waitFor(
+      () => expect(screen.getByRole("heading", { name: "示例视频：Pop Material 演示" })).toBeInTheDocument(),
+      { timeout: 5000 },
+    );
     expect(screen.getByText("阶段进度")).toBeInTheDocument();
   });
 

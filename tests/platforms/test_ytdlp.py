@@ -51,7 +51,7 @@ def test_probe_parses_metadata() -> None:
     args, kwargs = runner.calls[0]
     # Source checkouts may resolve either the yt-dlp console script (CI's uv
     # environment) or the module fallback; both are valid invocations.
-    assert args[0].endswith("yt-dlp") or args[1:3] == ["-m", "yt_dlp"]
+    assert Path(args[0]).name in {"yt-dlp", "yt-dlp.exe"} or args[1:3] == ["-m", "yt_dlp"]
     assert "-J" in args
     assert "--no-playlist" in args
     assert kwargs["capture_stdout"] is True
