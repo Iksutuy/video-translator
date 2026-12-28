@@ -299,8 +299,6 @@ def test_delete_sherpa_model_respects_lease_and_removes_files(
         target = models.download_model(settings, "sensevoice-small", client=client)
     expected = settings.models_dir / "asr" / "sensevoice-small" / spec.version
     assert target == expected
-    lock_path = models.model_lock_path(settings, "sensevoice-small")
-
     with models.model_lease(settings, "sensevoice-small"):
         with pytest.raises(ValidationError, match=MODEL_BUSY_MESSAGE):
             models.delete_model(settings, "sensevoice-small")
