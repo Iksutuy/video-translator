@@ -81,7 +81,7 @@ def test_hard_command_includes_fontsdir_only_for_existing_dirs(
     )
     assert missing[missing.index("-vf") + 1] == "ass=subs.ass"
 
-    drive_fonts = tmp_path / "C:" / "fonts"
+    drive_fonts = tmp_path / "drive-fonts"
     drive_fonts.mkdir(parents=True)
     drive_cmd = build_hard_subtitle_command(
         workdir,
@@ -141,7 +141,10 @@ def test_render_hard_forwards_fonts_dir_and_keeps_ass_relative(
     command = captured["command"]
     assert isinstance(command, list)
     vf = command[command.index("-vf") + 1]
-    assert vf == f"ass=subs.ass:fontsdir={fonts_dir}"
+    assert vf == (
+        "ass=subs.ass:fontsdir="
+        + render_module._escape_filter_value(fonts_dir.as_posix())
+    )
     assert captured["workdir"] == tmp_path / "out"
     assert result.mode == "hard"
 
