@@ -1,6 +1,6 @@
 # Video Translator
 
-> **状态（2026-12-28）：0.5.2 开发完成、待发布（字幕来源自动模式修复 `en-US`/`en`、`he`/`iw` 等区域/别名匹配：有平台字幕时直接下载并跳过 ASR；同时包含 0.5.1 的 IPv6 fake-IP `fc00::/18` 修复）；公开最新 0.5.0：[Release v0.5.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.5.0)。0.5.1 构建因 macOS runner 容量未发布，已由 0.5.2 取代。Windows/macOS 安装包仍需目标机器人工安装验证；真实百炼/火山/DeepSeek Key、代理/DNS 实际连通、GPU 与桌面实机验收仍待完成。**
+> **状态（2026-12-28）：0.5.2 已发布（字幕来源自动模式修复 `en-US`/`en`、`he`/`iw` 等区域/别名匹配：有平台字幕时直接下载并跳过 ASR；含 0.5.1 的 IPv6 fake-IP `fc00::/18` 修复）；三平台构建、解包校验与 GitHub Release 成功：[Release v0.5.2](https://github.com/Iksutuy/video-translator/releases/tag/v0.5.2) / [run](https://github.com/Iksutuy/video-translator/actions/runs/52288671963)（12 项资产）。0.5.1 因 macOS runner 容量未发布，已由 0.5.2 取代。公开上一版 0.5.0：[Release v0.5.0](https://github.com/Iksutuy/video-translator/releases/tag/v0.5.0)。Windows/macOS 安装包仍需目标机器人工安装验证；真实百炼/火山/DeepSeek Key、代理/DNS 实际连通、GPU 与桌面实机验收仍待完成。**
 
 把 YouTube / 哔哩哔哩链接变成带字幕的视频：
 
