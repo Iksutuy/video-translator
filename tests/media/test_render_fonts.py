@@ -65,7 +65,8 @@ def test_hard_command_includes_fontsdir_only_for_existing_dirs(
         fonts_dir=fonts_dir,
     )
     assert with_fonts[with_fonts.index("-vf") + 1] == (
-        f"ass=subs.ass:fontsdir={fonts_dir}"
+        "ass=subs.ass:fontsdir="
+        + render_module._escape_filter_value(fonts_dir.as_posix())
     )
 
     missing = build_hard_subtitle_command(
@@ -94,7 +95,7 @@ def test_hard_command_includes_fontsdir_only_for_existing_dirs(
     )
     assert drive_cmd[drive_cmd.index("-vf") + 1] == (
         "ass=subs.ass:fontsdir="
-        + str(drive_fonts).replace(":", "\\" * 3 + ":")
+        + render_module._escape_filter_value(drive_fonts.as_posix())
     )
 
 
